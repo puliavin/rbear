@@ -4,7 +4,7 @@
 install: deps          ## build and install /Applications/RBear.app
 	scripts/build-app.sh
 
-app: deps              ## build .build/app/RBear.app without installing
+app:                   ## build .build/app/RBear.app without installing
 	scripts/build-app.sh --no-install
 
 test:                  ## run unit tests

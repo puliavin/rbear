@@ -28,24 +28,30 @@ enum Store {
     static func loadSettings() -> Settings {
         var loaded: Settings?
         for path in [RB.settingsFile, settingsBackup] {
-            if let d = FileManager.default.contents(atPath: path),
-               let s = try? JSON.decoder.decode(Settings.self, from: d) {
-                if path == settingsBackup { Log.info("settings.json unreadable — using backup") }
+            guard let d = FileManager.default.contents(atPath: path) else { continue }
+            if let s = try? JSON.decoder.decode(Settings.self, from: d) {
+                if path == settingsBackup { Log.info("settings.json unreadable — using the backup") }
                 loaded = s
                 break
             }
+            // Keep the unreadable file for inspection; never overwrite the backup with defaults.
+            _ = rename(path, path + ".corrupt")
+            Log.info("Unreadable \(path) moved to \(path).corrupt")
         }
-        var s = loaded ?? migrateBashConf() ?? Settings()
+        if loaded == nil, let migrated = migrateBashConf() { loaded = migrated }
+        guard var s = loaded else { return Settings() }
         migrateSingleServerLayout(&s)
         saveSettings(s)
         return s
     }
 
-    static func saveSettings(_ s: Settings) {
-        guard let d = try? JSON.encoder.encode(s) else { return }
+    @discardableResult
+    static func saveSettings(_ s: Settings) -> Bool {
+        guard let d = try? JSON.encoder.encode(s) else { return false }
         let text = String(decoding: d, as: UTF8.self)
-        _ = writeFile(RB.settingsFile, text)
-        _ = writeFile(settingsBackup, text)
+        guard writeFile(RB.settingsFile, text) else { Log.info("ERROR: cannot write settings (disk full?)"); return false }
+        writeFile(settingsBackup, text)
+        return true
     }
 
     /// One-time import of the bash-era rbear.conf (KEY="value" lines).
@@ -111,18 +117,22 @@ enum Store {
             && (readFile(setupMarker(sv.id)) ?? "").trimmed == sv.endpoint
     }
 
-    /// Removes per-server data of servers no longer in the list.
-    static func pruneServerDirs(keeping s: Settings) {
-        let keep = Set(s.servers.map(\.id))
+    /// Removes per-server data of servers no longer in the list (except ones being set up right now).
+    static func pruneServerDirs(keeping s: Settings, alsoKeep: Set<String> = []) {
+        let keep = Set(s.servers.map(\.id)).union(alsoKeep)
         for d in (try? FileManager.default.contentsOfDirectory(atPath: RB.serversDir)) ?? [] where !keep.contains(d) {
             try? FileManager.default.removeItem(atPath: RB.serverDir(d))
             Log.info("Removed data of deleted server \(d)")
         }
     }
 
+    /// "Off" is the absence of the file: unlinking works even on a full disk, so a
+    /// failed write can never turn the VPN (and its kill switch) back on at boot.
     static var desiredOn: Bool {
         get { (readFile(RB.desiredFile) ?? "").trimmed == "on" }
-        set { _ = writeFile(RB.desiredFile, newValue ? "on\n" : "off\n") }
+        set {
+            if newValue { writeFile(RB.desiredFile, "on\n") } else { unlink(RB.desiredFile) }
+        }
     }
 
     static var activeServerID: String? {
@@ -131,7 +141,6 @@ enum Store {
     }
 }
 
-extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 
 /// Samples every 10 s (JSONL per day, kept 7 days) and outages (kept 30 days).
 final class History {
@@ -206,15 +215,15 @@ final class History {
         Log.info("Outage started: \(reason)")
     }
 
-    func endOutage() {
+    func endOutage(at end: Date = Date()) {
         guard let i = outages.indices.last, outages[i].end == nil else { return }
-        outages[i].end = Date()
+        outages[i].end = max(outages[i].start, end)
         saveOutages()
         Log.info("Outage ended after \(Int(outages[i].duration)) s")
     }
 
     private func saveOutages() {
-        if let d = try? JSON.encoder.encode(outages) { _ = writeFile(outagesFile, String(decoding: d, as: UTF8.self)) }
+        if let d = try? JSON.encoder.encode(outages) { writeFile(outagesFile, String(decoding: d, as: UTF8.self)) }
     }
 
     func reply(range: TimeInterval) -> HistoryReply {

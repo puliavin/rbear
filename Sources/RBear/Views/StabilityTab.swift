@@ -30,6 +30,9 @@ struct StabilityTab: View {
     @State private var points: [ChartPoint] = []
     @State private var outages: [Outage] = []
     @State private var loading = false
+    @Environment(\.uiVisible) private var visible
+
+    private struct LoopKey: Hashable { var range: HistoryRange; var visible: Bool }
 
     var body: some View {
         ScrollView {
@@ -66,7 +69,9 @@ struct StabilityTab: View {
             }
             .padding(20)
         }
-        .task(id: range) {
+        // Polls only while the dashboard is on screen (the window outlives being closed).
+        .task(id: LoopKey(range: range, visible: visible)) {
+            guard visible else { return }
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(nanoseconds: range.refreshSeconds * 1_000_000_000)
@@ -84,33 +89,23 @@ struct StabilityTab: View {
             guard let u = s?.uptime else { return BP.ink2 }
             return u >= 0.999 ? BP.forestInk : (u >= 0.98 ? BP.honeyInk : BP.berryInk)
         }()
-        let selected = range == r
-        return Button { withAnimation(Motion.spring) { range = r } } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle().fill(tint).frame(width: 8, height: 8)
-                    Text(r.lastTitle).font(.r(13)).foregroundStyle(BP.ink2)
-                }
-                Text(Fmt.percent(s?.uptime))
-                    .font(.r(30, .semibold))
-                    .foregroundStyle(ink)
-                    .monospacedDigit()
-                Text(s.map { $0.outages == 0 ? "no outages" : "outages: \($0.outages), \(Fmt.duration($0.downtime)) total" } ?? " ")
-                    .font(.r(12)).foregroundStyle(BP.ink2).lineLimit(1)
+        // Summary only: the range is chosen with the segmented control below.
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(tint).frame(width: 8, height: 8)
+                Text(r.lastTitle).font(.r(13)).foregroundStyle(BP.ink2)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(selected ? tint.opacity(0.14) : Color.clear)
-                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(BP.card))
-                    .shadow(color: BP.shadow, radius: selected ? 16 : 10, y: selected ? 6 : 3)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(selected ? tint.opacity(0.55) : Color.clear, lineWidth: 1.5))
-            .contentShape(Rectangle())
+            Text(Fmt.percent(s?.uptime))
+                .font(.r(30, .semibold))
+                .foregroundStyle(ink)
+                .monospacedDigit()
+            Text(s.map { $0.outages == 0 ? "no outages" : "outages: \($0.outages), \(Fmt.duration($0.downtime)) total" } ?? " ")
+                .font(.r(12)).foregroundStyle(BP.ink2).lineLimit(1)
         }
-        .buttonStyle(.plain)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .bearCard(radius: 20)
+        .accessibilityElement(children: .combine)
     }
 
     /// One coloured stretch of the availability strip.

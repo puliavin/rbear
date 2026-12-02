@@ -28,7 +28,7 @@ public struct ServerProfile: Codable, Equatable, Hashable, Sendable, Identifiabl
     /// known_hosts host field
     public var hostSpec: String { port == 22 ? ip : "[\(ip)]:\(port)" }
 
-    /// nil when valid, otherwise a problem description (Russian, shown in the UI).
+    /// nil when valid, otherwise a problem description (shown in the UI).
     public func validationError() -> String? {
         if id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) == nil { return "Invalid server ID" }
         let parts = ip.split(separator: ".", omittingEmptySubsequences: false)
@@ -92,7 +92,7 @@ public struct Settings: Codable, Equatable, Sendable {
         try c.encode(allowLAN, forKey: .allowLAN)
     }
 
-    /// nil when valid, otherwise a problem description (Russian, shown in the UI).
+    /// nil when valid, otherwise a problem description (shown in the UI).
     /// An empty server list is valid (nothing to connect to yet).
     public func validationError() -> String? {
         if poolSize < 1 { return "At least one SSH connection is needed" }
@@ -182,7 +182,7 @@ public struct LeakCheckResult: Codable, Sendable, Hashable {
 }
 
 /// Live snapshot, refreshed by the daemon every few seconds.
-public struct DaemonStatus: Codable, Sendable {
+public struct DaemonStatus: Codable, Sendable, Equatable {
     public var version: String = RB.version
     public var desiredOn = false
     public var phase: Phase = .off
@@ -216,6 +216,48 @@ public struct DaemonStatus: Codable, Sendable {
     public var lastLeakCheck: LeakCheckResult?
 
     public init() {}
+
+    // Tolerant decoding: a status from an older or newer VPN service still
+    // decodes (missing fields take defaults), so the app can always show the
+    // state and offer "Turn off" even when versions differ.
+    enum CodingKeys: String, CodingKey {
+        case version, desiredOn, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
+             activeServerID, killSwitch, pfEnabled, dnsServices, publicIP, tunnelLatencyMs, serverPingMs, proxies,
+             callsVia, openConnections, uploadBytesPerSec, downloadBytesPerSec, sessionUpload, sessionDownload,
+             speedTestRunning, lastSpeedTest, leakCheckRunning, lastLeakCheck
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ d: T) -> T { ((try? c.decodeIfPresent(T.self, forKey: k)) ?? nil) ?? d }
+        func o<T: Decodable>(_ k: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
+        version = v(.version, "?")
+        desiredOn = v(.desiredOn, false)
+        phase = v(.phase, .off)
+        message = o(.message)
+        phaseSince = v(.phaseSince, Date())
+        connectedSince = o(.connectedSince)
+        settings = v(.settings, Settings())
+        setupDone = v(.setupDone, false)
+        setUpServerIDs = v(.setUpServerIDs, [])
+        activeServerID = o(.activeServerID)
+        killSwitch = v(.killSwitch, false)
+        pfEnabled = v(.pfEnabled, false)
+        dnsServices = v(.dnsServices, [])
+        publicIP = o(.publicIP)
+        tunnelLatencyMs = o(.tunnelLatencyMs)
+        serverPingMs = o(.serverPingMs)
+        proxies = v(.proxies, [])
+        callsVia = o(.callsVia)
+        openConnections = v(.openConnections, 0)
+        uploadBytesPerSec = v(.uploadBytesPerSec, 0)
+        downloadBytesPerSec = v(.downloadBytesPerSec, 0)
+        sessionUpload = v(.sessionUpload, 0)
+        sessionDownload = v(.sessionDownload, 0)
+        speedTestRunning = v(.speedTestRunning, false)
+        lastSpeedTest = o(.lastSpeedTest)
+        leakCheckRunning = v(.leakCheckRunning, false)
+        lastLeakCheck = o(.lastLeakCheck)
+    }
 }
 
 /// One history point (every 10 s while the daemon runs).
@@ -226,10 +268,9 @@ public struct Sample: Codable, Sendable, Hashable {
     public var pingMs: Double?
     public var up: Double       // bytes per second
     public var down: Double     // bytes per second
-    public var healthy: Int     // healthy bulk SSH connections
-    public init(t: Date, phase: Phase, tunnelMs: Int?, pingMs: Double?, up: Double, down: Double, healthy: Int) {
+    public init(t: Date, phase: Phase, tunnelMs: Int?, pingMs: Double?, up: Double, down: Double) {
         self.t = t; self.phase = phase; self.tunnelMs = tunnelMs; self.pingMs = pingMs
-        self.up = up; self.down = down; self.healthy = healthy
+        self.up = up; self.down = down
     }
 }
 

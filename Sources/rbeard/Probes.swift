@@ -1,27 +1,28 @@
 import Foundation
+import SystemConfiguration
 import RBearCore
 
 /// Network measurements. All blocking; call off the control queue where slow.
 enum Probes {
-    private static func session(_ timeout: TimeInterval) -> URLSession {
+    /// One shared session (no per-request session churn); timeouts are per request.
+    private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = timeout
-        c.timeoutIntervalForResource = timeout
         c.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         c.connectionProxyDictionary = [:]
+        c.httpMaximumConnectionsPerHost = 4
         return URLSession(configuration: c)
-    }
+    }()
 
     /// Synchronous request → (data, status, seconds, error). The task is
     /// cancelled on timeout and the result is lock-protected.
     static func fetch(_ req: URLRequest, timeout: TimeInterval) -> (Data?, Int, TimeInterval, String?) {
-        let s = session(timeout)
-        defer { s.invalidateAndCancel() }
+        var req = req
+        req.timeoutInterval = timeout
         let sem = DispatchSemaphore(value: 0)
         let lock = NSLock()
         var out: (Data?, Int, TimeInterval, String?) = (nil, 0, timeout, "timeout")
         let t0 = Date()
-        let task = s.dataTask(with: req) { d, r, e in
+        let task = session.dataTask(with: req) { d, r, e in
             lock.lock()
             out = (d, (r as? HTTPURLResponse)?.statusCode ?? 0, Date().timeIntervalSince(t0), e?.localizedDescription)
             lock.unlock()
@@ -37,10 +38,14 @@ enum Probes {
         fetch(URLRequest(url: URL(string: url)!, timeoutInterval: timeout), timeout: timeout)
     }
 
-    /// Full HTTPS round trip through the tunnel, in ms (nil = failed).
+    /// Full HTTPS round trip through the tunnel, in ms (nil = failed). Falls back
+    /// to a second provider so one blocked URL can't make the tunnel look dead.
     static func tunnelLatency() -> Int? {
-        let (_, code, t, _) = get(RB.healthURL, timeout: 5)
-        return code == 204 ? Int((t * 1000).rounded()) : nil
+        for url in [RB.healthURL, "https://cp.cloudflare.com/generate_204"] {
+            let (_, code, t, _) = get(url, timeout: 5)
+            if code == 204 { return Int((t * 1000).rounded()) }
+        }
+        return nil
     }
 
     static func publicIP() -> String? {
@@ -50,12 +55,17 @@ enum Probes {
         return ip.isEmpty ? nil : ip
     }
 
+    /// The physical interface carrying the default route (from SystemConfiguration).
+    static func defaultInterface() -> String? {
+        guard let store = SCDynamicStoreCreate(nil, "rbeard" as CFString, nil, nil),
+              let g = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any] else { return nil }
+        return g["PrimaryInterface"] as? String
+    }
+
     /// ICMP RTT to the server via the physical interface (outside the tunnel).
     static func ping(_ ip: String) -> Double? {
-        let iface = sh("/sbin/route", ["-n", "get", "default"]).out.lines
-            .first { $0.contains("interface:") }?.split(separator: ":").last.map { String($0).trimmed }
         var args = ["-c", "1", "-t", "2", "-q"]
-        if let iface, !iface.isEmpty, !iface.hasPrefix("utun") { args += ["-b", iface] }
+        if let iface = defaultInterface(), !iface.hasPrefix("utun") { args += ["-b", iface] }
         let r = sh("/sbin/ping", args + [ip], timeout: 4)
         guard let line = r.out.lines.first(where: { $0.contains("min/avg/max") }),
               let nums = line.split(separator: "=").last.map({ String($0).trimmed.split(separator: "/") }),
@@ -140,7 +150,11 @@ enum Probes {
             }
             return .init(service: name, ip: ip, ok: ip == expected, error: nil)
         }
-        return LeakCheckResult(date: Date(), expectedIP: expected, probes: probes)
+        // Real kill-switch test: a connection forced onto Wi-Fi/Ethernet must fail.
+        let bypass = KillSwitch.directEgressPossible()
+        let direct = LeakCheckResult.Probe(service: "Direct connection (kill switch)", ip: bypass ? "NOT blocked" : "blocked", ok: !bypass,
+                                           error: bypass ? "traffic can leave outside the tunnel!" : nil)
+        return LeakCheckResult(date: Date(), expectedIP: expected, probes: probes + [direct])
     }
 
     /// As root with the tunnel key + the given pinned host keys: can we forward TCP?

@@ -25,10 +25,17 @@ struct MenuContent: View {
 
             if model.helper == .ok && !model.needsSetup {
                 toggleButton
+                if model.defaultNeedsSetup && !model.isOn {
+                    defaultSetupHint.transition(.blurReplace)
+                }
                 if let s = model.status {
                     if s.desiredOn || model.isConnected { statChips(s).transition(.blurReplace) }
                     serverInfo(s)
                 }
+            } else if model.hasLiveStatus && model.isOn, let s = model.status {
+                // Another service version: the real state, and a working "Turn off".
+                toggleButton
+                if model.isConnected { statChips(s).transition(.blurReplace) }
             }
 
             footer
@@ -42,6 +49,7 @@ struct MenuContent: View {
         .animation(Motion.spring, value: model.helper)
         .animation(Motion.spring, value: model.errorMessage)
         .animation(Motion.spring, value: model.showEmergency)
+        .animation(Motion.spring, value: model.defaultNeedsSetup)
     }
 
     // MARK: Hero
@@ -68,9 +76,6 @@ struct MenuContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if model.vpnActionInFlight || model.status?.phase == .connecting {
-                Spinner(tint: BP.honeyInk)
-            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,8 +94,10 @@ struct MenuContent: View {
         } else {
             switch model.helper {
             case .unknown: Text("Starting…")
-            case .ok:
-                if model.needsSetup {
+            case .ok, .outdated, .newer:
+                if model.helper != .ok && !model.hasLiveStatus {
+                    Text("Details below")
+                } else if model.needsSetup {
                     Text("Add a server and off we go")
                 } else if let s = model.status {
                     switch s.phase {
@@ -103,7 +110,9 @@ struct MenuContent: View {
                     case .connecting: Text(nonEmpty(s.message) ?? "Finding the way to the server…")
                     case .error: Text(nonEmpty(s.message) ?? "Internet blocked, nothing leaks")
                     case .off: Text("Bear is asleep · direct internet")
-                    case .notSetUp: Text("Add a server and off we go")
+                    case .notSetUp:
+                        if s.setUpServerIDs.isEmpty { Text("Add a server and off we go") }
+                        else { Text("Bear is asleep · direct internet") }
                     }
                 }
             case .noPermission: Text("Needs an administrator account")
@@ -141,7 +150,8 @@ struct MenuContent: View {
 
     private func statChips(_ s: DaemonStatus) -> some View {
         HStack(spacing: 8) {
-            chip("ping", symbol: "timer", tint: BP.honey, Fmt.ms(s.tunnelLatencyMs))
+            chip("latency", symbol: "timer", tint: BP.honey, Fmt.ms(s.tunnelLatencyMs))
+                .help("Round trip of an HTTPS request through the tunnel")
             chip("download", symbol: "arrow.down", tint: BP.sky, Fmt.rate(s.downloadBytesPerSec))
             chip("upload", symbol: "arrow.up", tint: BP.peach, Fmt.rate(s.uploadBytesPerSec))
         }
@@ -192,8 +202,10 @@ struct MenuContent: View {
                 Spacer(minLength: 6)
                 if model.servers.count > 1 { ServerPicker() }
             }
-            Rectangle().fill(BP.line).frame(height: 1)
-            infoRow("globe", "Public IP", s.publicIP ?? "—")
+            if on {
+                Rectangle().fill(BP.line).frame(height: 1)
+                infoRow("globe", "Public IP", s.publicIP ?? "—")
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BP.well.opacity(0.7)))
@@ -211,6 +223,25 @@ struct MenuContent: View {
 
     // MARK: Setup
 
+    /// Other servers are set up, but "Turn on" uses the default one, which isn't.
+    private var defaultSetupHint: some View {
+        let name = model.status?.settings.defaultServer?.displayName ?? "—"
+        return HStack(spacing: 10) {
+            Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(BP.honey)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Default server needs setup").font(.r(13, .medium)).foregroundStyle(BP.honeyInk)
+                Text("“\(name)” isn't set up — pick another with Switch, or set it up.")
+                    .font(.r(12)).foregroundStyle(BP.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Set up…") { model.beginSetup() }
+                .buttonStyle(SoftButtonStyle(tint: BP.honeyInk))
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .tintedCard(BP.honey, radius: 16)
+    }
+
     private var setupCard: some View {
         let def = model.status?.settings.defaultServer
         return BannerCard(tint: BP.honey, ink: BP.honeyInk, symbol: def == nil ? "plus" : "server.rack",
@@ -227,11 +258,11 @@ struct MenuContent: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            FooterButton(title: "Dashboard", symbol: "square.grid.2x2", subtitle: "stats") {
+            FooterButton(title: "Dashboard", symbol: "square.grid.2x2") {
                 Dashboard.open()
             }
             FooterButton(title: model.quitting ? "Turning off VPN…" : "Quit", symbol: "power",
-                         subtitle: model.isOn ? "turns VPN off" : "see you") {
+                         subtitle: model.isOn && !model.quitting ? "turns VPN off" : nil) {
                 NSApp.terminate(nil)
             }
             .disabled(model.quitting)
@@ -243,7 +274,7 @@ struct MenuContent: View {
 struct FooterButton: View {
     var title: String
     var symbol: String
-    var subtitle: String?
+    var subtitle: String? = nil
     var action: () -> Void
     @State private var hover = false
     @Environment(\.isEnabled) private var enabled
@@ -262,6 +293,7 @@ struct FooterButton: View {
                         Text(subtitle).font(.r(11)).foregroundStyle(BP.ink2).lineLimit(1).minimumScaleFactor(0.85)
                     }
                 }
+                .frame(minHeight: 30)
                 Spacer(minLength: 0)
             }
             .padding(8)

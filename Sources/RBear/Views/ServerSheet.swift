@@ -61,7 +61,7 @@ struct ServerSheet: View {
 
     private var isNew: Bool { request.mode == .add }
     private var original: ServerProfile? { model.status?.settings.server(request.server.id) }
-    private var locked: Bool { !isNew && model.endpointLocked(request.server.id) }
+    private var locked: Bool { !isNew && model.isInUse(request.server.id) }
 
     private var draft: ServerProfile {
         ServerProfile(id: request.server.id,
@@ -84,10 +84,17 @@ struct ServerSheet: View {
         return nil
     }
 
-    /// Setup must run: a new server, a changed endpoint, or one that isn't set up yet.
+    /// Setup must run: a new server or a changed endpoint.
     private var needsSetup: Bool {
         guard let o = original, !isNew else { return true }
-        return o.endpoint != draft.endpoint || !model.isSetUp(o.id)
+        return o.endpoint != draft.endpoint
+    }
+
+    /// An existing server that isn't set up yet, with the same endpoint: it can be
+    /// renamed without setup, or saved and set up.
+    private var offerSetup: Bool {
+        guard let o = original, !isNew, !needsSetup else { return false }
+        return !model.isSetUp(o.id)
     }
 
     private var canSubmit: Bool {
@@ -148,8 +155,9 @@ struct ServerSheet: View {
                 } else if locked {
                     Label("The VPN is using this server right now — you can only change its name.",
                           systemImage: "lock.fill").foregroundStyle(BP.ink2)
-                } else if needsSetup {
-                    Label("rbear logs in with your ssh and installs its own tunnel key — it can only forward ports.",
+                } else if needsSetup || offerSetup {
+                    Label(offerSetup ? "This server isn't set up yet. rbear logs in with your ssh and installs its own tunnel key — it can only forward ports."
+                                     : "rbear logs in with your ssh and installs its own tunnel key — it can only forward ports.",
                           systemImage: "key.fill").foregroundStyle(BP.ink2)
                 } else {
                     Label("The address stays the same — no need to set it up again.", systemImage: "checkmark.circle")
@@ -166,12 +174,24 @@ struct ServerSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(PillButtonStyle(kind: .calm, height: 36))
+                if offerSetup {
+                    Button {
+                        submit(setUp: false)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if saving { Spinner(tint: BP.ink2) }
+                            Text("Save")
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(kind: .calm, height: 36))
+                    .disabled(!canSubmit)
+                }
                 Button {
-                    submit()
+                    submit(setUp: needsSetup || offerSetup)
                 } label: {
                     HStack(spacing: 8) {
-                        if saving { Spinner(tint: BP.onHoney) }
-                        Text(isNew ? "Add server" : (needsSetup ? "Save and set up" : "Save"))
+                        if saving && !offerSetup { Spinner(tint: BP.onHoney) }
+                        Text(isNew ? "Add server" : (needsSetup || offerSetup ? "Save and set up" : "Save"))
                     }
                 }
                 .keyboardShortcut(.defaultAction)
@@ -189,12 +209,12 @@ struct ServerSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func submit() {
+    private func submit(setUp: Bool) {
         guard canSubmit else { return }
         let sv = draft
         SSHKeyPaths.set(keyPath, for: sv.id)
         saveError = nil
-        if needsSetup {
+        if setUp {
             withAnimation(Motion.spring) {
                 runner = SetupRunner(server: sv, keyPath: keyPath, autoStart: autoStart)
             }
@@ -206,7 +226,8 @@ struct ServerSheet: View {
         saving = true
         Task {
             defer { saving = false }
-            if await model.save(settings: s) { dismiss() } else { saveError = model.errorMessage }
+            // Errors show here in the sheet only, not again in the dashboard banner.
+            if let e = await model.trySave(settings: s) { saveError = e } else { dismiss() }
         }
     }
 
@@ -267,6 +288,24 @@ struct SetupProgress: View {
             .padding(16)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(BP.well.opacity(0.7)))
 
+            if !runner.fingerprints.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Server key fingerprint\(runner.fingerprints.count == 1 ? "" : "s")", systemImage: "key.viewfinder")
+                        .font(.r(13, .medium)).foregroundStyle(BP.ink)
+                    ForEach(runner.fingerprints, id: \.self) { fp in
+                        Text(fp).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(BP.ink)
+                            .textSelection(.enabled)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    Text("Check it matches what your hosting provider shows.")
+                        .font(.r(12)).foregroundStyle(BP.ink2)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BP.lavender.opacity(0.10)))
+                .transition(.opacity)
+            }
+
             if let title = runner.errorTitle {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(title, systemImage: "exclamationmark.triangle.fill")
@@ -291,6 +330,7 @@ struct SetupProgress: View {
                                 NSPasteboard.general.setString(hint, forType: .string)
                             } label: { Image(systemName: "doc.on.doc") }
                             .buttonStyle(.borderless).help("Copy")
+                            .accessibilityLabel("Copy command")
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(BP.well))
@@ -313,6 +353,9 @@ struct SetupProgress: View {
 
             HStack(spacing: 10) {
                 if runner.running { Spinner(tint: BP.honeyInk) }
+                if runner.finishing {
+                    Text("Finishing…").font(.r(13)).foregroundStyle(BP.ink2)
+                }
                 Spacer()
                 if runner.finished {
                     Button("Done") { close() }
@@ -331,12 +374,15 @@ struct SetupProgress: View {
                         Button("Back") { back() }
                             .buttonStyle(PillButtonStyle(kind: .ghost, height: 36))
                     }
+                    // The last step runs in the VPN service and can't be cancelled.
                     Button(runner.running ? "Stop" : "Close") {
                         runner.stop()
                         close()
                     }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(PillButtonStyle(kind: .calm, height: 36))
+                    .disabled(runner.finishing)
+                    .help(runner.finishing ? "The VPN service is testing the tunnel and saving — this can't be stopped" : "")
                     if runner.errorTitle != nil && !runner.running {
                         Button("Try again") { runner.start() }
                             .keyboardShortcut(.defaultAction)
@@ -347,6 +393,7 @@ struct SetupProgress: View {
         }
         .animation(Motion.spring, value: runner.finished)
         .animation(Motion.spring, value: runner.errorTitle)
+        .animation(Motion.spring, value: runner.fingerprints)
         .onAppear { if runner.autoStart { runner.start() } }
         .onDisappear { runner.stop() }
     }

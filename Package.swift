@@ -12,5 +12,6 @@ let package = Package(
         // Menu bar app (runs as the user, no root).
         .executableTarget(name: "RBear", dependencies: ["RBearCore"]),
         .testTarget(name: "RBearCoreTests", dependencies: ["RBearCore"]),
+        .testTarget(name: "rbeardTests", dependencies: ["rbeard", "RBearCore"]),
     ]
 )

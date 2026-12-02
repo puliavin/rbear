@@ -41,7 +41,14 @@ server**. Websites see the IP address of your server, not your home IP.
   `xcode-select --install`.
 - **Homebrew** (https://brew.sh).
 - A **server with SSH**, for example a cheap Linux VPS, and an SSH key that
-  can log in to it. Check it like this:
+  can log in to it.
+  - Use the server's **IPv4 address** (not a host name).
+  - The server needs **OpenSSH 7.2 or newer** with TCP forwarding allowed
+    (`AllowTcpForwarding yes`, which is the default).
+
+  **Log in to the server once by hand before you add it to rbear.** This saves
+  the server's fingerprint on your Mac, so rbear can be sure it talks to the
+  right server:
   ```bash
   ssh root@YOUR.SERVER.IP
   ```
@@ -78,7 +85,9 @@ Homebrew, builds the app and copies it to **Applications**.
    - checks that SSH works;
    - adds a special tunnel key to the server. This key can only make
      tunnels: it cannot open a shell, so it is safe;
-   - saves the server's fingerprint, so nobody can pretend to be your server.
+   - saves the server's fingerprint, so nobody can pretend to be your server
+     later. rbear shows the fingerprint: you can compare it with the one your
+     hosting provider shows.
 
 <p align="center">
   <img src="docs/images/setup-light.png" width="520" alt="Server setup steps">
@@ -109,10 +118,12 @@ The bear's colour shows what is happening:
 Click the bear to open the menu. You can:
 
 - turn the VPN **on or off**;
-- see the **ping**, **download** and **upload** speed;
+- see the **latency** and the **download** and **upload** speed;
 - see which **server** you use, and change it with **Switch**;
 - open the **Dashboard**;
-- **Quit**. **Quitting turns the VPN off.**
+- **Quit**. **Quitting turns the VPN off.** (Logging out, restarting or
+  shutting down the Mac does **not** turn it off: the VPN comes back on
+  after the restart.)
 
 Opening the app turns the VPN on. If you open the app again while it already
 runs, the menu pops up.
@@ -164,7 +175,8 @@ You can add as many servers as you like (up to 20).
 Open **Protection** and click **Check for leaks**.
 Six different websites tell you which IP they see. All of them must show
 **your server**. Sometimes a website shows the server's **IPv6** address. That
-is fine and is not a leak.
+is fine and is not a leak. The last line, **Direct connection**, tries to go
+around the tunnel on purpose: it must say **blocked**.
 
 <p align="center">
   <img src="docs/images/dash-protection-light.png" width="760" alt="Dashboard: protection">
@@ -185,7 +197,8 @@ switch blocks the internet on purpose, so your real IP never leaks.
    sudo rbear-off
    ```
    This always works. It turns everything off and gives you the normal
-   internet back.
+   internet back. It also stops the VPN service, so after that the bear
+   asks you to install the VPN service again.
 
 <p align="center">
   <img src="docs/images/popover-emergency-light.png" width="300" alt="Emergency off button">
@@ -205,7 +218,8 @@ make install
 ```
 
 After an update, the bear menu says **RBear was updated**. Click **Update VPN
-service** and enter your Mac password. The VPN stays on during the update.
+service** and enter your Mac password. The VPN stays on (the internet pauses
+for a few seconds). If the update fails, rbear puts the old version back.
 
 <p align="center">
   <img src="docs/images/popover-outdated-light.png" width="300" alt="RBear was updated">
@@ -227,6 +241,15 @@ Go to **Settings** and click **Uninstall rbear**, or run `sudo rbear-off --unins
 - **When the Mac starts,** there are a few seconds before rbear starts. During
   this time the protection is not active yet.
 - **Your servers and keys stay on your Mac.** The app never sends them anywhere.
+- **Other services rbear talks to** (always through the tunnel):
+  - Google and Cloudflare test pages to check that the tunnel works;
+  - ipify, to show your public IP;
+  - Cloudflare, for the speed test;
+  - six "what is my IP" sites, for the leak test;
+  - the Cloudflare and Google DNS servers, for some name lookups.
+- **Who can control rbear:** any program that runs as an administrator
+  account on this Mac can turn the VPN on or off. rbear protects you from
+  accidental leaks, not from harmful programs that already run on your Mac.
 
 ---
 
@@ -252,9 +275,18 @@ RBear.app (menu bar, runs as you)  â‡„  /var/run/rbear.sock (root:admin 0660)  â
   SSH connections (default 6, round-robin). Zoom and Meet use 2 extra
   connections. UDP is rejected at once, so QUIC and WebRTC fall back to TCP.
   The mihomo API listens only on a root-only Unix socket.
-- **The kill switch** lets out only the tunnel, SSH to your servers, DHCP and
-  (optionally) the LAN. The icon is green only when the kill switch is really
-  active.
+- **The kill switch** lets out only these:
+  - the tunnel (states bound to utun225);
+  - SSH and ICMP to your set-up servers;
+  - DHCP to the local network;
+  - optionally, the subnets the Mac is attached to, plus link-local multicast.
+
+  DNS (53) and DNS-over-TLS (853) are blocked outside the tunnel. The icon is
+  green only when the kill switch is really active. Every 30 s a test
+  connection forced onto Wi-Fi/Ethernet must fail.
+- **mihomo** runs as a root-owned copy that the installer places in
+  `/usr/local/libexec/rbear`. Run `brew upgrade mihomo`, then reinstall the
+  VPN service, to update it.
 - **Keys.** One root-only tunnel key is installed on each server as
   `restrict,port-forwarding,command="/bin/false"`. Host keys are pinned per
   server.
@@ -271,6 +303,8 @@ RBear.app (menu bar, runs as you)  â‡„  /var/run/rbear.sock (root:admin 0660)  â
 | `scripts/` | `build-app.sh`, `check-deps.sh`, `make-icon.swift` |
 
 `make app` builds without installing. `make test` runs the tests.
-Logs are in `/var/log/rbear.log`, and crashes go to `/var/log/rbear.stderr.log`.
+Logs are in `/var/log/rbear.log` (root only), and crashes go to
+`/var/log/rbear.stderr.log`. Debug builds can render every screen to PNG:
+`.build/debug/RBear --render-ui <folder>` (this is how the screenshots are made).
 
 </details>

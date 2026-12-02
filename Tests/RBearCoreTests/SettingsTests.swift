@@ -7,10 +7,10 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(s.validationError(), "no servers yet is valid")
         s.servers = [ServerProfile(ip: "203.0.113.10")]
         XCTAssertNil(s.validationError())
-        for bad in ["1.2.3", "1.2.3.256", "01.2.3.4", "host.com", "1.2.3.4 ", ""] {
+        for bad in ["192.0.2", "192.0.2.256", "0192.0.2.4", "host.com", "192.0.2.4 ", ""] {
             s.servers[0].ip = bad; XCTAssertNotNil(s.validationError(), bad)
         }
-        s.servers[0].ip = "1.2.3.4"; s.poolSize = 9; s.realtimePoolSize = 2
+        s.servers[0].ip = "192.0.2.4"; s.poolSize = 9; s.realtimePoolSize = 2
         XCTAssertNotNil(s.validationError())
         s.poolSize = 0; s.realtimePoolSize = 0
         XCTAssertNotNil(s.validationError())
@@ -84,7 +84,7 @@ final class ServerProfileTests: XCTestCase {
         s.defaultServerID = nil
         s.servers.append(a)
         XCTAssertNotNil(s.validationError(), "duplicate ids")
-        var bad = ServerProfile(ip: "1.2.3.4"); bad.id = "../etc"
+        var bad = ServerProfile(ip: "192.0.2.4"); bad.id = "../etc"
         XCTAssertNotNil(bad.validationError(), "id is used as a directory name")
     }
 }

@@ -131,6 +131,7 @@ struct PopoverRoot: View {
         MenuContent()
             .environmentObject(model)
             .environment(\.mascotActive, visibility.popover)
+            .environment(\.uiVisible, visibility.popover)
             .environment(\.locale, Fmt.locale)
     }
 }
@@ -142,6 +143,7 @@ struct DashboardRoot: View {
         DashboardView()
             .environmentObject(model)
             .environment(\.mascotActive, visibility.window)
+            .environment(\.uiVisible, visibility.window)
             .environment(\.locale, Fmt.locale)
     }
 }
@@ -299,6 +301,11 @@ final class DashboardWindow: NSObject, NSWindowDelegate {
             && !(window?.isMiniaturized ?? true)
         AppModel.shared.windowVisible = visible
         UIVisibility.shared.window = visible
+    }
+
+    /// Stops saving the window frame (after uninstall, so nothing is written back).
+    func forgetFrame() {
+        window?.setFrameAutosaveName("")
     }
 
     func windowWillClose(_ notification: Notification) {

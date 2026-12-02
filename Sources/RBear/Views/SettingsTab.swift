@@ -32,7 +32,6 @@ struct SettingsTab: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                serversLink
                 connectionsCard
                 saveBar
                 systemCard
@@ -53,30 +52,6 @@ struct SettingsTab: View {
         }
     }
 
-    private var serversLink: some View {
-        let n = model.servers.count
-        return Button {
-            withAnimation(Motion.spring) { model.selectedTab = .servers }
-        } label: {
-            HStack(spacing: 14) {
-                IconBadge(symbol: "server.rack", tint: BP.lavender, size: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Servers").font(.r(15, .medium)).foregroundStyle(BP.ink)
-                    Text(n == 0 ? "None yet — add your first one"
-                                : (n == 1 ? "\(model.activeServer?.displayName ?? "—") · add, edit"
-                                          : "\(model.activeServer?.displayName ?? "—") and \(n - 1) more · switch, set default"))
-                        .font(.r(12)).foregroundStyle(BP.ink2).lineLimit(1)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(BP.ink3)
-            }
-            .padding(18)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .bearCard(radius: 20)
-    }
-
     private var connectionsCard: some View {
         Card("Connections", symbol: "point.3.connected.trianglepath.dotted", tint: BP.forest) {
             VStack(spacing: 12) {
@@ -92,8 +67,20 @@ struct SettingsTab: View {
                     Spacer(minLength: 0)
                     Toggle("Allow local network access", isOn: $draft.allowLAN).bearSwitch().labelsHidden()
                 }
+                if poolsChanged && model.isOn {
+                    Label("Applies now — the VPN reconnects for a few seconds", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.r(12)).foregroundStyle(BP.honeyInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                }
             }
+            .animation(Motion.spring, value: poolsChanged && model.isOn)
         }
+    }
+
+    private var poolsChanged: Bool {
+        guard let c = current else { return false }
+        return c.poolSize != draft.poolSize || c.realtimePoolSize != draft.realtimePoolSize
     }
 
     private var saveBar: some View {
@@ -152,15 +139,11 @@ struct SettingsTab: View {
                     Text(model.helper == .ok ? "running, version \(model.status?.version ?? "?")" : model.helper.title)
                         .font(.r(13))
                         .foregroundStyle(model.helper == .ok ? BP.forestInk : BP.honeyInk)
-                    if model.helper != .noPermission {
-                        Button(model.helper.needsInstall ? model.helper.buttonTitle : "Reinstall") { model.installHelper() }
+                    if model.helper.needsInstall {
+                        Button(model.helper.buttonTitle) { model.installHelper() }
                             .buttonStyle(SoftButtonStyle())
                             .disabled(model.installingHelper)
                     }
-                }
-                SettingRow("App version") {
-                    Spacer(minLength: 0)
-                    Text(RB.version).font(.r(13)).monospacedDigit().foregroundStyle(BP.ink2)
                 }
             }
         }
@@ -242,6 +225,11 @@ struct SettingsTab: View {
             do {
                 try await Helper.uninstall()
                 try? await SMAppService.mainApp.unregister()
+                // Forget the app's own preferences too (speed history, key paths, window frame).
+                DashboardWindow.shared.forgetFrame()
+                if let id = Bundle.main.bundleIdentifier {
+                    UserDefaults.standard.removePersistentDomain(forName: id)
+                }
                 model.terminateImmediately()
             } catch Helper.Failure.cancelled {
             } catch {
@@ -297,19 +285,19 @@ struct SoftStepper: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            step("minus", enabled: value > range.lowerBound) { value -= 1 }
+            step("minus", "Decrease", enabled: value > range.lowerBound) { value -= 1 }
             Text(label(value))
                 .font(.r(14, .medium)).monospacedDigit()
                 .frame(minWidth: 44)
                 .contentTransition(.numericText())
-            step("plus", enabled: value < range.upperBound) { value += 1 }
+            step("plus", "Increase", enabled: value < range.upperBound) { value += 1 }
         }
         .padding(3)
         .background(Capsule(style: .continuous).fill(BP.well))
         .animation(Motion.spring, value: value)
     }
 
-    private func step(_ symbol: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+    private func step(_ symbol: String, _ label: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .bold))
@@ -320,5 +308,6 @@ struct SoftStepper: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(label)
     }
 }

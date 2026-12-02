@@ -1,6 +1,8 @@
 #!/bin/bash
-# install.sh — installs/upgrades the rbear helper daemon. Run as root (the app
-# runs it through the macOS administrator prompt). Idempotent.
+# install.sh — installs or upgrades the rbear VPN service (rbeard). Run as root:
+# the app runs it through the macOS administrator prompt. Idempotent.
+# On failure it restores the previous working service; if there was none, it
+# turns everything off so the Mac is never left blocked without a service.
 set -u
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -9,32 +11,60 @@ LEGACY=com.rbear.tunnel
 DIR=/usr/local/libexec/rbear
 STATE=/var/db/rbear
 PLIST=/Library/LaunchDaemons/$LABEL.plist
+BACKUP="$DIR/.previous"
 
+say()  { echo "install: $*"; }
 fail() { echo "install: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "must run as root"
 [ -x "$SRC/rbeard" ] && [ -f "$SRC/rbear-off" ] || fail "rbeard / rbear-off missing next to install.sh"
+
+MIHOMO_SRC=""
+for m in /opt/homebrew/bin/mihomo /usr/local/bin/mihomo; do [ -x "$m" ] && { MIHOMO_SRC="$m"; break; }; done
+[ -n "$MIHOMO_SRC" ] || fail "mihomo not found — run: brew install mihomo"
 
 unload() {
     launchctl bootout "system/$1" 2>/dev/null
     i=0; while [ $i -lt 40 ] && launchctl print "system/$1" >/dev/null 2>&1; do sleep 0.25; i=$((i + 1)); done
 }
-
 step() { "$@" || fail "step failed: $*"; }
 
 # 1. The emergency switch goes in first, before any service is touched, so
 #    `sudo rbear-off` always exists from here on.
-step install -d -o root -g wheel -m 755 "$DIR" /usr/local/bin
+[ -d "$DIR" ] || step install -d -o root -g wheel -m 755 "$DIR"
+[ -d /usr/local/bin ] || step install -d -o root -g wheel -m 755 /usr/local/bin   # never chown an existing (Homebrew) dir
 step install -o root -g wheel -m 755 "$SRC/rbear-off" "$DIR/rbear-off"
 step install -o root -g wheel -m 755 "$SRC/rbear-off" /usr/local/bin/rbear-off
 rm -f /usr/local/sbin/rbear-off /etc/newsyslog.d/rbear.conf
-step install -d -o root -g wheel -m 700 "$STATE"
+[ -d "$STATE" ] || step install -d -o root -g wheel -m 700 "$STATE"
+chmod 700 "$STATE"
 
-# From here on, any failure restores direct internet rather than leaving a
-# kill switch with no helper behind it.
-fail() { echo "install: $*" >&2; "$DIR/rbear-off" >/dev/null 2>&1; echo "install: rolled back, direct internet restored" >&2; exit 1; }
+# Logs name the sites you visit: root-only.
+for f in /var/log/rbear.log /var/log/rbear.log.0 /var/log/rbear.stderr.log; do
+    [ -e "$f" ] || : > "$f"
+    chown root:wheel "$f"; chmod 600 "$f"
+done
 
-# 2. Migrate the bash-era service: keep its settings and on/off state. Its
-#    kill switch stays loaded meanwhile (fail closed); the new daemon takes over.
+# 2. Keep the current service to roll back to.
+rm -rf "$BACKUP"
+if [ -x "$DIR/rbeard" ] && [ -f "$PLIST" ]; then
+    mkdir -p "$BACKUP" && cp -p "$DIR/rbeard" "$PLIST" "$BACKUP/" && { [ -x "$DIR/mihomo" ] && cp -p "$DIR/mihomo" "$BACKUP/" || true; }
+fi
+rollback() {
+    echo "install: $*" >&2
+    unload "$LABEL"
+    if [ -x "$BACKUP/rbeard" ]; then
+        cp -p "$BACKUP/rbeard" "$DIR/rbeard"
+        [ -x "$BACKUP/mihomo" ] && cp -p "$BACKUP/mihomo" "$DIR/mihomo"
+        cp -p "$BACKUP/$LABEL.plist" "$PLIST"
+        launchctl bootstrap system "$PLIST" 2>/dev/null && { echo "install: restored the previous VPN service" >&2; exit 1; }
+    fi
+    "$DIR/rbear-off" >/dev/null 2>&1
+    echo "install: turned the VPN off, direct internet restored" >&2
+    exit 1
+}
+
+# 3. Migrate the bash-era service (≤ 1.x): keep its settings and on/off state.
+#    Its kill switch stays loaded meanwhile (fail closed); the new service takes over.
 LPLIST=/Library/LaunchDaemons/$LEGACY.plist
 if [ -f "$LPLIST" ] || launchctl print "system/$LEGACY" >/dev/null 2>&1; then
     if [ ! -f "$STATE/rbear.conf" ] && [ -f "$LPLIST" ]; then
@@ -49,13 +79,16 @@ if [ -f "$LPLIST" ] || launchctl print "system/$LEGACY" >/dev/null 2>&1; then
     rm -f "$LPLIST"
 fi
 
-# 3. Upgrade: stop the running daemon (kill switch stays up meanwhile).
+# 4. Upgrade: stop the running service (its kill switch stays up meanwhile).
 unload "$LABEL"
 rm -f /var/run/rbear.sock
 rm -rf "$DIR/rbear" "$DIR/rbear.sh"          # bash-era files
-step install -o root -g wheel -m 755 "$SRC/rbeard" "$DIR/rbeard"
+install -o root -g wheel -m 755 "$SRC/rbeard" "$DIR/rbeard" || rollback "cannot install rbeard"
+# The service runs a root-owned copy of mihomo: the Homebrew binary is
+# writable by your user account, and root must never run user-writable code.
+install -o root -g wheel -m 755 "$MIHOMO_SRC" "$DIR/mihomo" || rollback "cannot install mihomo"
 
-cat > "$PLIST" <<PL || fail "cannot write $PLIST"
+cat > "$PLIST" <<PL || rollback "cannot write $PLIST"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -65,6 +98,7 @@ cat > "$PLIST" <<PL || fail "cannot write $PLIST"
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ThrottleInterval</key><integer>5</integer>
+    <key>Umask</key><integer>63</integer>
     <key>StandardOutPath</key><string>/dev/null</string>
     <key>StandardErrorPath</key><string>/var/log/rbear.stderr.log</string>
 </dict>
@@ -72,9 +106,10 @@ cat > "$PLIST" <<PL || fail "cannot write $PLIST"
 PL
 chown root:wheel "$PLIST"; chmod 644 "$PLIST"
 
-launchctl bootstrap system "$PLIST" 2>/dev/null || { sleep 1; launchctl bootstrap system "$PLIST"; } || fail "launchctl bootstrap failed"
+launchctl bootstrap system "$PLIST" 2>/dev/null || { sleep 1; launchctl bootstrap system "$PLIST"; } || rollback "launchctl bootstrap failed"
 
-# 4. Healthy only when the NEW daemon has created its socket.
+# 5. Healthy only when the NEW service has created its socket.
 i=0; while [ $i -lt 60 ] && [ ! -S /var/run/rbear.sock ]; do sleep 0.25; i=$((i + 1)); done
-[ -S /var/run/rbear.sock ] || fail "helper did not start (see /var/log/rbear.log and /var/log/rbear.stderr.log)"
-echo "rbear helper installed"
+[ -S /var/run/rbear.sock ] || rollback "the VPN service did not start (see /var/log/rbear.log and /var/log/rbear.stderr.log)"
+rm -rf "$BACKUP"
+say "VPN service installed"

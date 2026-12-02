@@ -170,6 +170,7 @@ struct ServerRow: View {
         .buttonStyle(.plain)
         .disabled(isDefault || busy)
         .help(isDefault ? "Default server" : "Make default")
+        .accessibilityLabel(isDefault ? "Default server" : "Make \(server.displayName) the default server")
         .animation(Motion.spring, value: isDefault)
     }
 
@@ -210,19 +211,15 @@ struct ServerRow: View {
     }
 
     private var moreMenu: some View {
-        Menu {
-            if setUp && !inUse {
-                Button("Connect", systemImage: "power") { model.connect(to: server.id) }
-                    .disabled(model.vpnActionInFlight)
-            }
-            if !isDefault {
-                Button("Make default", systemImage: "star") { onDefault() }
-            }
+        let locked = model.isInUse(server.id)
+        return Menu {
             Button("Edit…", systemImage: "pencil") { model.setupRequest = SetupRequest(mode: .edit, server: server) }
-            Button("Set up again", systemImage: "key") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
+            if setUp {
+                Button("Repair setup", systemImage: "key") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
+            }
             Divider()
             Button("Remove…", systemImage: "trash", role: .destructive) { onDelete() }
-                .disabled(model.endpointLocked(server.id))
+                .disabled(locked)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .bold))
@@ -235,6 +232,7 @@ struct ServerRow: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.endpointLocked(server.id) ? "More… (can't remove the server in use while the VPN is on)" : "More…")
+        .help(locked ? "More… (can't remove the server in use while the VPN is on)" : "More…")
+        .accessibilityLabel("More actions for \(server.displayName)")
     }
 }

@@ -2,10 +2,12 @@
 # rbear-off — emergency switch: turn rbear off and restore direct internet.
 #
 # Deliberately standalone: depends on nothing else in rbear (no app, no
-# helper, no config), never aborts on errors, and works offline. The installer
+# service, no config), never aborts on errors, and works offline. The installer
 # copies it to /usr/local/bin/rbear-off (so `sudo rbear-off` works from any
-# folder) and /usr/local/libexec/rbear/rbear-off; the app runs it for
-# "Удалить rbear" (--uninstall) and for the emergency off button.
+# folder) and /usr/local/libexec/rbear/rbear-off. The app runs it for
+# "Emergency VPN off" and "Uninstall rbear" (--uninstall).
+# Note: it also removes the launchd job, so afterwards the app offers to
+# install the VPN service again.
 #
 #   sudo rbear-off              stop VPN, remove kill switch, restore DNS
 #   sudo rbear-off --uninstall  the above + remove every installed rbear file
@@ -36,7 +38,7 @@ pkill -9 -f '/rbeard --daemon' 2>/dev/null
 pkill -f "mihomo -d $STATE" 2>/dev/null
 sleep 0.5
 pkill -9 -f "mihomo -d $STATE" 2>/dev/null
-rm -f /var/run/rbear.sock /var/run/rbeard.pid
+rm -f /var/run/rbear.sock /var/run/rbeard.pid "$STATE/cache.db"
 
 # 2. Remove the kill switch and release our pf reference.
 pfctl -a "$ANCHOR" -F all >/dev/null 2>&1

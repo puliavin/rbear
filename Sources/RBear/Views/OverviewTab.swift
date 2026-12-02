@@ -4,12 +4,13 @@ import RBearCore
 struct OverviewTab: View {
     @EnvironmentObject var model: AppModel
     @State private var points: [ChartPoint] = []
+    @Environment(\.uiVisible) private var visible
 
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
                 hero
-                if let s = model.status, model.helper == .ok {
+                if let s = model.status, model.hasLiveStatus {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
                         StatTile(title: "Public IP", value: s.publicIP ?? "—", symbol: "globe", tint: BP.teal,
                                  footnote: "what websites see")
@@ -32,7 +33,8 @@ struct OverviewTab: View {
             }
             .padding(20)
         }
-        .task {
+        .task(id: visible) {
+            guard visible else { return }
             while !Task.isCancelled {
                 await loadHistory()
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
@@ -67,7 +69,7 @@ struct OverviewTab: View {
                     .foregroundStyle(state.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
-                if model.helper == .ok, let s {
+                if model.hasLiveStatus, let s {
                     if let m = s.message, !m.isEmpty {
                         Text(m).font(.r(15)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
                     }
@@ -79,19 +81,13 @@ struct OverviewTab: View {
                             Text("· since \(Fmt.time(since))").foregroundStyle(BP.ink2)
                         }
                         .font(.r(13))
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "clock").foregroundStyle(BP.ink3)
-                            Text("In this state for").foregroundStyle(BP.ink2)
-                            LiveDuration(since: s.phaseSince).foregroundStyle(BP.ink)
-                        }
-                        .font(.r(13))
                     }
-                } else if model.helper.needsAttention {
+                } else if model.helper.needsInstall {
                     Text("To wake the bear up, install the VPN service — it's a one-time step with your Mac password.")
                         .font(.r(15)).foregroundStyle(BP.ink2)
                 }
-                if model.helper == .ok {
+                // A different service version still gets a working "Turn off".
+                if model.helper == .ok || (model.hasLiveStatus && model.isOn) {
                     Group {
                         if model.needsSetup {
                             Button(model.hasServers ? "Set up server…" : "Add server…") { model.beginSetup() }

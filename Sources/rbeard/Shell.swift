@@ -7,64 +7,78 @@ struct ShellResult {
     var ok: Bool { status == 0 }
 }
 
-/// Runs a program (no shell) with a timeout; never throws.
+/// Runs a program (no shell) with a hard timeout; never throws, never hangs on
+/// a grandchild that keeps the pipes open.
 @discardableResult
 func sh(_ exe: String, _ args: [String], input: String? = nil, timeout: TimeInterval = 30) -> ShellResult {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: exe)
     p.arguments = args
     p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/var/root", "LANG": "en_US.UTF-8"]
-    let outPipe = Pipe(), errPipe = Pipe()
+    let outPipe = Pipe(), errPipe = Pipe(), inPipe = Pipe()
     p.standardOutput = outPipe
     p.standardError = errPipe
-    let inPipe = Pipe()
     p.standardInput = input == nil ? FileHandle.nullDevice : inPipe
 
     // Drain pipes concurrently so a chatty child can't block on a full pipe.
+    let lock = NSLock()
     var outData = Data(), errData = Data()
-    let group = DispatchGroup()
-    group.enter(); DispatchQueue.global().async { outData = outPipe.fileHandleForReading.readDataToEndOfFile(); group.leave() }
-    group.enter(); DispatchQueue.global().async { errData = errPipe.fileHandleForReading.readDataToEndOfFile(); group.leave() }
+    let drained = DispatchGroup()
+    for (pipe, isOut) in [(outPipe, true), (errPipe, false)] {
+        drained.enter()
+        pipe.fileHandleForReading.readabilityHandler = { h in
+            let d = h.availableData
+            if d.isEmpty { h.readabilityHandler = nil; drained.leave(); return }
+            lock.lock(); if isOut { outData.append(d) } else { errData.append(d) }; lock.unlock()
+        }
+    }
+    let exited = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in exited.signal() }
 
     do { try p.run() } catch {
-        try? outPipe.fileHandleForWriting.close(); try? errPipe.fileHandleForWriting.close()
-        group.wait()
+        for pipe in [outPipe, errPipe] { pipe.fileHandleForReading.readabilityHandler = nil }
         return ShellResult(status: -1, out: "", err: "cannot run \(exe): \(error.localizedDescription)")
     }
+    // Close our copies of the write ends so EOF arrives when the child exits.
+    try? outPipe.fileHandleForWriting.close()
+    try? errPipe.fileHandleForWriting.close()
     if let input {
-        // `try write(contentsOf:)`: the child may exit before reading (EPIPE)
-        // — the non-throwing write() would raise an ObjC exception and crash.
-        try? inPipe.fileHandleForWriting.write(contentsOf: input.data(using: .utf8) ?? Data())
+        // `try write(contentsOf:)`: the child may exit before reading (EPIPE) —
+        // the non-throwing write() would raise an ObjC exception and crash.
+        try? inPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
         try? inPipe.fileHandleForWriting.close()
     }
-    let deadline = Date().addingTimeInterval(timeout)
-    while p.isRunning && Date() < deadline { usleep(20_000) }
-    if p.isRunning {
-        p.terminate(); usleep(300_000)
-        if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-        let hard = Date().addingTimeInterval(2)
-        while p.isRunning && Date() < hard { usleep(20_000) }
+    var timedOut = false
+    if exited.wait(timeout: .now() + timeout) == .timedOut {
+        timedOut = true
+        p.terminate()
+        if exited.wait(timeout: .now() + 1) == .timedOut {
+            kill(p.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 2)
+        }
     }
-    // A grandchild may still hold the pipes open; don't wait for it forever.
-    if group.wait(timeout: .now() + 2) == .timedOut {
-        try? outPipe.fileHandleForReading.close()
-        try? errPipe.fileHandleForReading.close()
-        _ = group.wait(timeout: .now() + 1)
+    // A grandchild may still hold the pipes; give it a moment, then stop reading.
+    if drained.wait(timeout: .now() + 1) == .timedOut {
+        for pipe in [outPipe, errPipe] {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            try? pipe.fileHandleForReading.close()
+        }
     }
-    if p.isRunning {
-        return ShellResult(status: -1, out: String(decoding: outData, as: UTF8.self), err: "timeout")
-    }
-    return ShellResult(status: p.terminationStatus,
+    lock.lock(); defer { lock.unlock() }
+    return ShellResult(status: timedOut ? -1 : p.terminationStatus,
                        out: String(decoding: outData, as: UTF8.self),
-                       err: String(decoding: errData, as: UTF8.self))
+                       err: timedOut ? "timeout" : String(decoding: errData, as: UTF8.self))
 }
 
 extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var lines: [String] { split(separator: "\n", omittingEmptySubsequences: true).map(String.init) }
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
 func readFile(_ path: String) -> String? { try? String(contentsOfFile: path, encoding: .utf8) }
+
+func fileExists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
 /// Appends a line; never throws or crashes (disk full, I/O error).
 func appendLine(_ path: String, _ line: String, mode: Int = 0o600) {
@@ -77,12 +91,23 @@ func appendLine(_ path: String, _ line: String, mode: Int = 0o600) {
     try? h.close()
 }
 
-/// Atomic write via temp file + rename.
-func writeFile(_ path: String, _ s: String, mode: Int = 0o600) -> Bool {
+/// Durable atomic write: temp file, fsync, rename. Returns false on any failure
+/// (e.g. disk full) so callers can report it instead of silently losing state.
+@discardableResult
+func writeFile(_ path: String, _ s: String, mode: mode_t = 0o600) -> Bool {
     let tmp = path + ".tmp"
-    guard FileManager.default.createFile(atPath: tmp, contents: Data(s.utf8),
-                                         attributes: [.posixPermissions: mode]) else { return false }
-    return rename(tmp, path) == 0
+    let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode)
+    guard fd >= 0 else { return false }
+    let data = Array(s.utf8)
+    var off = 0
+    while off < data.count {
+        let n = data.withUnsafeBytes { write(fd, $0.baseAddress! + off, data.count - off) }
+        if n <= 0 { close(fd); unlink(tmp); return false }
+        off += n
+    }
+    fchmod(fd, mode)
+    let synced = fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+    close(fd)
+    guard synced, rename(tmp, path) == 0 else { unlink(tmp); return false }
+    return true
 }
-
-func fileExists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }

@@ -144,16 +144,12 @@ extension View {
     func tintedCard(_ tint: Color, radius: CGFloat = 18) -> some View {
         modifier(TintedCard(tint: tint, radius: radius))
     }
-    /// Base look for every rbear surface.
-    func bearText() -> some View {
-        self.fontDesign(.rounded).foregroundStyle(BP.ink)
-    }
 }
 
 // MARK: - Buttons
 
 enum PillKind {
-    case honey, calm, forest, berry, ghost
+    case honey, calm, berry, ghost
 }
 
 /// Big friendly capsule button with gentle hover and press.
@@ -196,7 +192,6 @@ struct PillButtonStyle: ButtonStyle {
             switch kind {
             case .honey: return BP.honey
             case .calm: return BP.well
-            case .forest: return BP.forest
             case .berry: return BP.berry
             case .ghost: return BP.ink.opacity(hover ? 0.07 : 0.0001)
             }
@@ -205,13 +200,12 @@ struct PillButtonStyle: ButtonStyle {
             switch kind {
             case .honey: return BP.onHoney
             case .calm, .ghost: return BP.ink
-            case .forest, .berry: return .white
+            case .berry: return .white
             }
         }
         private var shadowColor: Color {
             switch kind {
             case .honey: return BP.honey.opacity(0.35)
-            case .forest: return BP.forest.opacity(0.3)
             case .berry: return BP.berry.opacity(0.3)
             case .calm, .ghost: return .clear
             }
@@ -272,9 +266,49 @@ struct IconBadge: View {
     }
 }
 
-/// Capsule switch tinted forest.
+/// Capsule switch tinted forest. Drawn by hand so it keeps its tint whatever
+/// the app's active state (the system switch turns gray in an inactive app).
+/// The label is only drawn with `showsLabel`; VoiceOver always gets it (through
+/// the accessibility representation, a standard toggle).
+struct BearSwitchStyle: ToggleStyle {
+    var showsLabel = false
+    func makeBody(configuration: Configuration) -> some View {
+        BearSwitch(configuration: configuration, showsLabel: showsLabel)
+    }
+
+    private struct BearSwitch: View {
+        let configuration: Configuration
+        let showsLabel: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var controlSize
+
+        var body: some View {
+            let small = controlSize == .small || controlSize == .mini
+            let w: CGFloat = small ? 32 : 40, h: CGFloat = small ? 18 : 22
+            let on = configuration.isOn
+            HStack(spacing: 8) {
+                if showsLabel { configuration.label }
+                ZStack(alignment: on ? .trailing : .leading) {
+                    Capsule(style: .continuous).fill(on ? BP.forest : BP.ink3.opacity(0.35))
+                    Circle().fill(Color.white)
+                        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 1)
+                        .padding(2)
+                }
+                .frame(width: w, height: h)
+                .contentShape(Capsule())
+                .onTapGesture { if enabled { configuration.isOn.toggle() } }
+                .animation(Motion.spring, value: on)
+            }
+            .opacity(enabled ? 1 : 0.5)
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+            }
+        }
+    }
+}
+
 extension View {
-    func bearSwitch() -> some View {
-        self.toggleStyle(.switch).tint(BP.forest)
+    func bearSwitch(showsLabel: Bool = false) -> some View {
+        self.toggleStyle(BearSwitchStyle(showsLabel: showsLabel))
     }
 }

@@ -23,13 +23,13 @@ let controller = Controller()
 controller.boot()
 
 let server = SocketServer { controller.handle($0) }
-do { try server.start() } catch { Log.info("FATAL: socket: \(error)"); sleep(2); exit(1) }
+do { try server.start() } catch { Log.info("FATAL: socket: \(error)"); Log.flush(); sleep(2); exit(1) }
 Log.info("Listening on \(RB.socketPath)")
 
 for sig in [SIGTERM, SIGINT] {
     signal(sig, SIG_IGN)
     let src = DispatchSource.makeSignalSource(signal: sig, queue: .global())
-    src.setEventHandler { server.stop(); controller.shutdown(); exit(0) }
+    src.setEventHandler { server.stop(); controller.shutdown(); Log.flush(); exit(0) }
     src.resume()
     _ = Unmanaged.passRetained(src)
 }

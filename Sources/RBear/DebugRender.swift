@@ -3,6 +3,14 @@ import SwiftUI
 import AppKit
 import RBearCore
 
+/// Offscreen window that reports itself key and main, so controls (switches)
+/// draw in their active tint instead of the inactive gray.
+private final class RenderWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+    override var canBecomeKey: Bool { true }
+}
+
 /// `RBear --render-ui <dir>`: renders key views with mock data to PNGs (for design review).
 @MainActor
 enum DebugRender {
@@ -24,6 +32,7 @@ enum DebugRender {
         }
         var off = mock(); off.phase = .off; off.desiredOn = false; off.connectedSince = nil
         off.tunnelLatencyMs = nil; off.downloadBytesPerSec = 0; off.uploadBytesPerSec = 0; off.publicIP = "198.51.100.7"
+        off.proxies = []; off.callsVia = nil; off.openConnections = 0
         var connecting = mock(); connecting.phase = .connecting; connecting.message = "Opening SSH connections (3 of 6)…"
         connecting.connectedSince = nil
         var degraded = mock(); degraded.phase = .degraded; degraded.message = "1 of 6 SSH connections isn't responding"
@@ -42,6 +51,10 @@ enum DebugRender {
         popover("emergency", nil, .notRunning, dns: true)
         popover("nopermission", nil, .noPermission)
         popover("outdated", nil, .outdated("0.9"))
+        popover("outdated-on", mock(), .outdated("2.0.1"))
+        popover("newer-on", mock(), .newer("2.2.0"))
+        popover("newer-off", off, .newer("2.2.0"))
+        popover("notrunning", nil, .notRunning)
         popover("unknown", nil, .unknown)
         popover("errmsg", mock(), .ok, error: "The VPN service didn't respond in time.")
         model.errorMessage = nil
@@ -73,6 +86,14 @@ enum DebugRender {
         snap(DashboardView(), model, CGSize(width: 1040, height: 720), url, "dash-nohelper")
         model.debugInject(status: nil, helper: .notRunning, dnsStuck: true)
         snap(DashboardView(), model, CGSize(width: 1040, height: 720), url, "dash-emergency")
+        model.debugInject(status: nil, helper: .notRunning)
+        snap(DashboardView(), model, CGSize(width: 1040, height: 720), url, "dash-notrunning")
+        model.debugInject(status: mock(), helper: .newer("2.2.0"))
+        snap(DashboardView(), model, CGSize(width: 1040, height: 760), url, "dash-newer")
+        model.debugInject(status: off, helper: .ok)
+        model.selectedTab = .connections
+        snap(DashboardView(), model, CGSize(width: 1040, height: 760), url, "dash-connections-off")
+        model.selectedTab = .overview
         snap(ServerSheet(request: SetupRequest(mode: .resetup, server: mockServers[0]), autoStart: false), model, nil, url, "setup")
 
         renderServers(model, url.appendingPathComponent("servers"))
@@ -192,20 +213,25 @@ enum DebugRender {
             ProxyInfo(name: "bulk-\(i)", group: .bulk, state: i == 4 ? .down : .up, delayMs: 70 + i * 3)
         }
         let calls: [ProxyInfo] = (1...2).map { i in
-            ProxyInfo(name: "call-\(i)", group: .realtime, state: .up, delayMs: 60 + i)
+            ProxyInfo(name: "rt-\(i)", group: .realtime, state: .up, delayMs: 60 + i)
         }
         s.proxies = bulk + calls
-        s.callsVia = "call-1"
+        s.callsVia = "rt-1"
         s.openConnections = 37
         s.downloadBytesPerSec = 2_450_000
         s.uploadBytesPerSec = 120_000
         s.sessionDownload = 1_850_000_000
         s.sessionUpload = 96_000_000
         s.lastSpeedTest = SpeedTestResult(date: Date().addingTimeInterval(-600), downloadMbps: 87.4, uploadMbps: 41.2, latencyMs: 83, error: nil)
-        s.lastLeakCheck = LeakCheckResult(date: Date().addingTimeInterval(-300), expectedIP: "203.0.113.10", probes: [
-            .init(service: "ifconfig.me", ip: "203.0.113.10", ok: true, error: nil),
-            .init(service: "ipinfo.io", ip: "203.0.113.10", ok: true, error: nil),
-            .init(service: "api.ipify.org", ip: nil, ok: false, error: "timeout"),
+        let ip = s.publicIP ?? "203.0.113.10"
+        s.lastLeakCheck = LeakCheckResult(date: Date().addingTimeInterval(-300), expectedIP: ip, probes: [
+            .init(service: "ipify", ip: ip, ok: true, error: nil),
+            .init(service: "icanhazip", ip: ip, ok: true, error: nil),
+            .init(service: "ident.me", ip: ip, ok: true, error: nil),
+            .init(service: "Amazon", ip: ip, ok: true, error: nil),
+            .init(service: "ipecho", ip: nil, ok: false, error: "timeout"),
+            .init(service: "Cloudflare", ip: ip, ok: true, error: nil),
+            .init(service: "Direct connection (kill switch)", ip: "blocked", ok: true, error: nil),
         ])
         return s
     }
@@ -216,7 +242,7 @@ enum DebugRender {
                      "open.spotify.com", "slack.com", "icloud.com", "web.whatsapp.com"]
         let procs: [String?] = ["Safari", "git", "zoom.us", "Mail", "Telegram", nil, "curl", "Safari", "Spotify", "Slack", nil, "Arc"]
         return hosts.enumerated().map { i, h in
-            ConnectionInfo(id: "\(i)", host: h, process: procs[i], via: i % 3 == 0 ? "call-1" : "bulk-\(i % 6 + 1)",
+            ConnectionInfo(id: "\(i)", host: h, process: procs[i], via: i % 3 == 0 ? "rt-1" : "bulk-\(i % 6 + 1)",
                            upload: Int64(1_200 * (i + 1) * (i + 3)), download: Int64(48_000 * (i + 2) * (12 - i)),
                            start: Date().addingTimeInterval(-Double(30 + i * 97)))
         }
@@ -248,10 +274,11 @@ enum DebugRender {
             default: phase = .connected
             }
             let on = phase != .off
-            samples.append(Sample(t: t, phase: phase, tunnelMs: on ? 80 + (i * 7) % 40 : nil,
-                                  pingMs: on ? 40 + Double((i * 3) % 15) : nil,
-                                  up: on ? Double(20_000 + (i * 997) % 90_000) : 0,
-                                  down: on ? Double(200_000 + (i * 7919) % 2_000_000) : 0, healthy: on ? 6 : 0))
+            let tunnelMs: Int? = on ? 80 + (i * 7) % 40 : nil
+            let pingMs: Double? = on ? 40 + Double((i * 3) % 15) : nil
+            let up: Double = on ? Double(20_000 + (i * 997) % 90_000) : 0
+            let down: Double = on ? Double(200_000 + (i * 7919) % 2_000_000) : 0
+            samples.append(Sample(t: t, phase: phase, tunnelMs: tunnelMs, pingMs: pingMs, up: up, down: down))
         }
         let outages = [Outage(start: now.addingTimeInterval(-310 * 120), end: now.addingTimeInterval(-300 * 120),
                               reason: "Server not responding")]
@@ -274,13 +301,15 @@ enum DebugRender {
             host.appearance = NSAppearance(named: appearance)
             let size = size0 ?? host.fittingSize
             host.frame = CGRect(origin: .zero, size: size)
-            let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let win = RenderWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
             win.appearance = NSAppearance(named: appearance)
             win.contentView = host
             win.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
             win.orderFrontRegardless()
             host.wantsLayer = true
-            for _ in 0..<12 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
+            // A few short passes: enough for .task loads (mock data) and charts to settle.
+            for _ in 0..<4 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)); host.layoutSubtreeIfNeeded(); host.displayIfNeeded() }
             let scale: CGFloat = 2
             if let layer = win.contentView?.superview?.layer ?? host.layer,
                let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
@@ -298,7 +327,11 @@ enum DebugRender {
                 layer.render(in: ctx)
                 try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name)-\(suffix).png"))
             }
-            win.orderOut(nil)
+            // Tear the view down: a hosting view left alive keeps observing the model
+            // and re-renders on every later injection, making each snapshot slower.
+            host.rootView = AnyView(EmptyView())
+            win.contentView = nil
+            win.close()
         }
     }
 }

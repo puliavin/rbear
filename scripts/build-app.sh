@@ -4,13 +4,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="$(sed -n 's/.*version = "\(.*\)".*/\1/p' Sources/RBearCore/Paths.swift)"
+VERSION="$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/RBearCore/Paths.swift)"
+[[ -n "$VERSION" ]] || { echo "cannot read the version from Sources/RBearCore/Paths.swift"; exit 1; }
 OUT=".build/app/RBear.app"
 
 echo "==> Building release binaries ($VERSION)"
-swift build -c release --product RBear
-swift build -c release --product rbeard
-BIN="$(swift build -c release --show-bin-path)"
+swift build -c release
+BIN=".build/release"
 
 echo "==> Assembling $OUT"
 rm -rf "$OUT"
@@ -21,9 +21,9 @@ cp rbear-off Resources/install.sh "$OUT/Contents/Resources/"
 chmod 755 "$OUT/Contents/Resources/"{rbeard,rbear-off,install.sh}
 
 ICONTMP="$(mktemp -d)"
+trap 'rm -rf "$ICONTMP"' EXIT
 swift scripts/make-icon.swift "$ICONTMP/AppIcon.icns" >/dev/null || { echo "icon generation failed"; exit 1; }
 cp "$ICONTMP/AppIcon.icns" "$OUT/Contents/Resources/AppIcon.icns"
-rm -rf "$ICONTMP"
 
 cat > "$OUT/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
@@ -32,7 +32,7 @@ cat > "$OUT/Contents/Info.plist" <<PL
 <dict>
     <key>CFBundleIdentifier</key><string>com.rbear.app</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleDevelopmentRegion</key><string>ru</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleName</key><string>RBear</string>
     <key>CFBundleDisplayName</key><string>RBear</string>
     <key>CFBundleExecutable</key><string>RBear</string>

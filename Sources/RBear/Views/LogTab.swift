@@ -7,6 +7,9 @@ struct LogTab: View {
     @State private var autoRefresh = true
     @State private var error: String?
     @State private var copied = false
+    @Environment(\.uiVisible) private var visible
+
+    private struct LoopKey: Hashable { var auto: Bool; var visible: Bool }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -14,7 +17,7 @@ struct LogTab: View {
                 Toggle(isOn: $autoRefresh) {
                     Text("Auto-refresh").font(.r(13)).foregroundStyle(BP.ink2)
                 }
-                .bearSwitch()
+                .bearSwitch(showsLabel: true)
                 .controlSize(.small)
                 Spacer()
                 if let error { Text(error).font(.r(12)).foregroundStyle(BP.berryInk).lineLimit(1) }
@@ -23,6 +26,7 @@ struct LogTab: View {
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(SoftButtonStyle(tint: BP.ink2))
                     .help("Refresh")
+                    .accessibilityLabel("Refresh log")
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
@@ -33,6 +37,7 @@ struct LogTab: View {
                 }
                 .buttonStyle(SoftButtonStyle(tint: copied ? BP.forestInk : BP.honeyInk))
                 .disabled(lines.isEmpty)
+                .accessibilityLabel(copied ? "Log copied" : "Copy log")
             }
             ScrollViewReader { proxy in
                 ScrollView([.vertical, .horizontal]) {
@@ -55,7 +60,8 @@ struct LogTab: View {
             }
         }
         .padding(20)
-        .task(id: autoRefresh) {
+        .task(id: LoopKey(auto: autoRefresh, visible: visible)) {
+            guard visible else { return }
             await load()
             while autoRefresh && !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

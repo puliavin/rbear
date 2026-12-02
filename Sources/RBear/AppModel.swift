@@ -8,8 +8,20 @@ enum HelperState: Equatable {
     case ok
     case notInstalled
     case notRunning
+    /// The VPN service is older than the app (its version, "?" if unknown).
     case outdated(String)
+    /// The VPN service is newer than the app.
+    case newer(String)
     case noPermission
+
+    /// Status from a service of this version: matching, older or newer than the app.
+    init(serviceVersion v: String) {
+        switch RB.compareVersions(v, RB.version) {
+        case .orderedSame: self = .ok
+        case .orderedAscending: self = .outdated(v)
+        case .orderedDescending: self = .newer(v)
+        }
+    }
 
     /// The fix is (re)installing the helper.
     var needsInstall: Bool {
@@ -19,8 +31,21 @@ enum HelperState: Equatable {
         }
     }
 
+    /// App and service versions differ (the service may still be reachable).
+    var isVersionMismatch: Bool {
+        switch self {
+        case .outdated, .newer: return true
+        default: return false
+        }
+    }
+
     /// Something is wrong with the helper and the user should be told.
-    var needsAttention: Bool { needsInstall || self == .noPermission }
+    var needsAttention: Bool {
+        switch self {
+        case .unknown, .ok: return false
+        default: return true
+        }
+    }
 
     var title: String {
         switch self {
@@ -29,6 +54,7 @@ enum HelperState: Equatable {
         case .notInstalled: return "Install the VPN service"
         case .notRunning: return "VPN service isn't responding"
         case .outdated: return "RBear was updated"
+        case .newer: return "The VPN service is newer than this app"
         case .noPermission: return "No permission to control the VPN"
         }
     }
@@ -42,6 +68,8 @@ enum HelperState: Equatable {
             return "The background part of RBear stopped responding. Reinstalling usually helps — macOS will ask for your Mac password."
         case .outdated:
             return "Update the VPN service to version \(RB.version) to finish — macOS will ask for your Mac password. The VPN stays on."
+        case .newer(let v):
+            return "The VPN service (version \(v)) is newer than this app (\(RB.version)) — update RBear (git pull && make install). You can still turn the VPN off."
         case .noPermission:
             return "Only administrators of this Mac can control the VPN. Log in with an administrator account."
         }
@@ -98,11 +126,11 @@ struct SetupRequest: Identifiable {
 /// The optional private key the user's own ssh uses during setup. Stays app-side, per server.
 enum SSHKeyPaths {
     private static let key = "sshKeyPaths"
-    private static let legacyKey = "sshKeyPath"
+    private static let legacyKey = "sshKeyPath"   // ≤ 2.0: one global key path
 
     static func get(_ id: String) -> String {
         let d = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
-        return d[id] ?? UserDefaults.standard.string(forKey: legacyKey) ?? ""
+        return d[id] ?? ""
     }
 
     static func set(_ path: String, for id: String) {
@@ -117,6 +145,16 @@ enum SSHKeyPaths {
         d = d.filter { ids.contains($0.key) }
         UserDefaults.standard.set(d, forKey: key)
     }
+
+    /// Moves the legacy global key path to every known server (once), then deletes it.
+    static func migrateLegacy(serverIDs: [String]) {
+        let ud = UserDefaults.standard
+        guard let legacy = ud.string(forKey: legacyKey) else { return }
+        var d = ud.dictionary(forKey: key) as? [String: String] ?? [:]
+        if !legacy.isEmpty { for id in serverIDs where d[id] == nil { d[id] = legacy } }
+        ud.set(d, forKey: key)
+        ud.removeObject(forKey: legacyKey)
+    }
 }
 
 extension Phase {
@@ -128,24 +166,6 @@ extension Phase {
         case .degraded: return "Connected, with hiccups"
         case .error: return "Offline — traffic blocked"
         case .notSetUp: return "Not set up"
-        }
-    }
-    var shortTitle: String {
-        switch self {
-        case .off: return "Off"
-        case .connecting: return "Connecting"
-        case .connected: return "On"
-        case .degraded: return "Hiccups"
-        case .error: return "Error"
-        case .notSetUp: return "Not set up"
-        }
-    }
-    var color: Color {
-        switch self {
-        case .connected: return BP.forestInk
-        case .degraded, .connecting: return BP.honeyInk
-        case .error: return BP.berryInk
-        case .off, .notSetUp: return BP.ink2
         }
     }
 }
@@ -160,7 +180,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var vpnActionInFlight = false
     @Published private(set) var installingHelper = false
     @Published var selectedTab: DashTab = .overview
-    @Published var setupRequest: SetupRequest?
+    /// Starting setup or adding a server cancels the launch auto-connect.
+    @Published var setupRequest: SetupRequest? { didSet { if setupRequest != nil { pendingLaunchConnect = false } } }
     @Published private(set) var speedHistory: [SpeedTestResult] = []
     @Published private(set) var quitting = false
     /// Some network service still uses the tunnel's DNS while the helper is unreachable.
@@ -170,9 +191,11 @@ final class AppModel: ObservableObject {
     var menuVisible = false { didSet { if menuVisible != oldValue { visibilityChanged() } } }
     var windowVisible = false { didSet { if windowVisible != oldValue { visibilityChanged() } } }
 
-    /// Launching the app means "VPN on" — once, as soon as that is possible.
-    /// Cleared by any manual on/off, so a later helper reinstall never overrides the user.
+    /// Launching the app means "VPN on" — once, as soon as that is possible, and only
+    /// shortly after launch. Cleared by any manual on/off and by starting setup, so a
+    /// later helper reinstall or a finished setup never overrides the user.
     private var pendingLaunchConnect = false
+    private static let launchConnectWindow: TimeInterval = 60
     private var launchedAt = Date()
     private var pollTask: Task<Void, Never>?
     private var installTask: Task<Void, Never>?
@@ -184,6 +207,9 @@ final class AppModel: ObservableObject {
     private var actionGeneration = 0
     private var dnsCheckAt: Date?
     private var dnsCheckRunning = false
+    /// Undecodable replies in a row (a single one is treated as a hiccup).
+    private var badReplies = 0
+    private var legacyKeyMigrated = false
 #if DEBUG
     var debugFrozen = false
     var debugHistory: HistoryReply?
@@ -191,9 +217,15 @@ final class AppModel: ObservableObject {
 
     private static let speedHistoryKey = "speedHistory"
     private static let speedClearedKey = "speedHistoryClearedBefore"
+    /// Cached from UserDefaults (read once, written on clear).
+    private var speedClearedBefore: Date
+    /// The last daemon result looked at, so polls don't re-scan the history.
+    private var lastSeenSpeedTest: Date?
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: Self.speedHistoryKey),
+        let ud = UserDefaults.standard
+        speedClearedBefore = Date(timeIntervalSince1970: ud.double(forKey: Self.speedClearedKey))
+        if let data = ud.data(forKey: Self.speedHistoryKey),
            let list = try? JSON.decoder.decode([SpeedTestResult].self, from: data) {
             speedHistory = list
         }
@@ -204,10 +236,27 @@ final class AppModel: ObservableObject {
     var phase: Phase? { status?.phase }
     var isOn: Bool { status?.desiredOn ?? false }
     var isConnected: Bool { phase == .connected || phase == .degraded }
+
+    /// The service answers with a status this app can act on (same version, or a
+    /// different version whose status still decoded).
+    var hasLiveStatus: Bool { status != nil && (helper == .ok || helper.isVersionMismatch) }
+
+    /// Turning on needs a matching service and at least one set-up server;
+    /// turning off works with any service that still answers.
     var canToggleVPN: Bool {
-        helper == .ok && status?.setupDone == true && !vpnActionInFlight && !quitting
+        guard !vpnActionInFlight, !quitting, status != nil else { return false }
+        if helper == .ok { return isOn || !needsSetup }
+        return helper.isVersionMismatch && isOn
     }
-    var needsSetup: Bool { helper == .ok && (status?.setupDone == false || status?.phase == .notSetUp) }
+
+    /// Nothing usable yet: no server is set up.
+    var needsSetup: Bool { helper == .ok && (status?.setUpServerIDs.isEmpty ?? false) }
+
+    /// Some server is set up, but not the default one ("Turn on" would fail).
+    var defaultNeedsSetup: Bool {
+        guard helper == .ok, !needsSetup, let d = status?.settings.defaultServer else { return false }
+        return !isSetUp(d.id)
+    }
 
     // MARK: - Servers
 
@@ -228,11 +277,9 @@ final class AppModel: ObservableObject {
 
     func isDefault(_ id: String) -> Bool { status?.settings.defaultServer?.id == id }
     func isSetUp(_ id: String) -> Bool { status?.setUpServerIDs.contains(id) ?? false }
-    /// The VPN is on (or turning on) through this server.
+    /// The VPN is on (or turning on) through this server. While it is, the server's
+    /// endpoint can't change and it can't be deleted.
     func isInUse(_ id: String) -> Bool { isOn && status?.activeServerID == id }
-
-    /// While the VPN runs through a server, its endpoint can't change and it can't be deleted.
-    func endpointLocked(_ id: String) -> Bool { isInUse(id) }
 
     /// Connects (or switches live) to a particular server.
     func connect(to id: String) {
@@ -249,9 +296,18 @@ final class AppModel: ObservableObject {
     /// Saves the whole settings object (server list, default, pools, LAN). True on success.
     @discardableResult
     func save(settings: RBSettings) async -> Bool {
-        let ok = await perform(Request(.saveSettings, settings: settings), timeout: 60) != nil
-        if ok { SSHKeyPaths.prune(keeping: settings.servers.map(\.id)) }
-        return ok
+        await trySave(settings: settings, reportErrors: true) == nil
+    }
+
+    /// Saves settings; returns the error text on failure (shown in the banner only if `reportErrors`).
+    func trySave(settings: RBSettings, reportErrors: Bool = false) async -> String? {
+        switch await send(Request(.saveSettings, settings: settings), timeout: 60, reportErrors: reportErrors) {
+        case .success:
+            SSHKeyPaths.prune(keeping: settings.servers.map(\.id))
+            return nil
+        case .failure(let e):
+            return e.localizedDescription
+        }
     }
 
     @discardableResult
@@ -263,7 +319,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func delete(_ id: String) async -> Bool {
-        guard var s = status?.settings, !endpointLocked(id) else { return false }
+        guard var s = status?.settings, !isInUse(id) else { return false }
         s.servers.removeAll { $0.id == id }
         if s.defaultServerID == id { s.defaultServerID = s.servers.first?.id }
         return await save(settings: s)
@@ -272,6 +328,7 @@ final class AppModel: ObservableObject {
     /// Opens the dashboard on the servers tab and starts what's missing:
     /// "add server" when there are none, setup of the default one when it isn't set up.
     func beginSetup() {
+        pendingLaunchConnect = false
         Dashboard.open(tab: .servers)
         guard helper == .ok else { return }
         if let d = status?.settings.defaultServer {
@@ -281,19 +338,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Show the "turn it off without the helper" escape hatch.
+    /// Show the "turn it off without the helper" escape hatch as its own big banner.
     var showEmergency: Bool { tunnelDNSStuck && helper != .ok && helper != .unknown }
+
+    /// The helper can't be reached at all (so only rbear-off can turn the VPN off).
+    var helperUnreachable: Bool {
+        switch helper {
+        case .notRunning: return true
+        case .outdated: return status == nil
+        default: return false
+        }
+    }
 
     var bearState: BearState {
         switch helper {
         case .unknown: return .off
         case .ok: break
+        case .outdated, .newer: if status == nil { return .attention }
         default: return .attention
         }
         guard let s = status else { return .attention }
         switch s.phase {
         case .off: return .off
-        case .notSetUp: return .attention
+        case .notSetUp: return s.setUpServerIDs.isEmpty ? .attention : .off
         case .connecting: return .connecting
         case .connected: return .connected
         case .degraded: return .degraded
@@ -302,16 +369,15 @@ final class AppModel: ObservableObject {
     }
 
     var stateTitle: String {
+        if hasLiveStatus, let s = status {
+            // "Not set up" only while nothing is: otherwise the VPN is simply off.
+            if s.phase == .notSetUp && !s.setUpServerIDs.isEmpty { return Phase.off.title }
+            return s.phase.title
+        }
         switch helper {
-        case .ok: return status?.phase.title ?? "—"
-        case .unknown: return "Starting…"
+        case .unknown, .ok: return "Starting…"
         default: return helper.title
         }
-    }
-
-    var stateColor: Color {
-        if helper.needsAttention { return BP.honeyInk }
-        return status?.phase.color ?? BP.ink2
     }
 
     // MARK: - Lifecycle
@@ -361,39 +427,67 @@ final class AppModel: ObservableObject {
             if let s = reply.status { apply(s) }
         } catch {
             guard generation == actionGeneration else { return }
-            handleTransport(error)
+            handleTransport(error, fromPoll: true)
         }
     }
 
     private func apply(_ s: DaemonStatus) {
-        status = s
-        helper = s.version == RB.version ? .ok : .outdated(s.version)
-        if helper == .ok { tunnelDNSStuck = false }
-        if let t = s.lastSpeedTest { recordSpeedTest(t) }
+        badReplies = 0
+        if status != s { status = s }
+        let h = HelperState(serviceVersion: s.version)
+        if helper != h { helper = h }
+        if h == .ok && tunnelDNSStuck { tunnelDNSStuck = false }
+        if !legacyKeyMigrated {
+            legacyKeyMigrated = true
+            SSHKeyPaths.migrateLegacy(serverIDs: s.settings.servers.map(\.id))
+        }
+        if let t = s.lastSpeedTest, t.date != lastSeenSpeedTest {
+            lastSeenSpeedTest = t.date
+            recordSpeedTest(t)
+        }
         IconPulse.shared.set(animating: bearState == .connecting)
 
-        if pendingLaunchConnect, helper == .ok, s.setupDone, !quitting {
+        if pendingLaunchConnect && Date().timeIntervalSince(launchedAt) > Self.launchConnectWindow {
+            pendingLaunchConnect = false
+        }
+        if pendingLaunchConnect, h == .ok, s.setupDone, !quitting {
             pendingLaunchConnect = false
             if !s.desiredOn { Task { await vpn(on: true) } }
         }
     }
 
-    private func handleTransport(_ error: Error) {
+    private func setHelper(_ h: HelperState) {
+        // While (re)installing, the service is expected to vanish for a moment:
+        // don't flash "not responding" / "not installed".
+        if installingHelper, h == .notRunning || h == .notInstalled { return }
+        if helper != h { helper = h }
+    }
+
+    private func setStatus(_ s: DaemonStatus?) {
+        if installingHelper && s == nil { return }
+        if status != s { status = s }
+    }
+
+    private func handleTransport(_ error: Error, fromPoll: Bool) {
         switch error {
         case IPCError.daemonUnavailable:
-            status = nil
+            badReplies = 0
+            setStatus(nil)
             let installed = FileManager.default.fileExists(atPath: RB.launchdPlist)
                 || FileManager.default.fileExists(atPath: RB.daemonBin)
             // Right after login launchd may still be starting the helper: don't flash an error.
             if installed, helper == .unknown, Date().timeIntervalSince(launchedAt) < 10 { break }
-            helper = installed ? .notRunning : .notInstalled
+            setHelper(installed ? .notRunning : .notInstalled)
         case IPCError.noPermission:
-            status = nil
-            helper = .noPermission
+            badReplies = 0
+            setStatus(nil)
+            setHelper(.noPermission)
         case IPCError.badReply:
-            // Most likely an incompatible (older) daemon speaking another protocol.
-            status = nil
-            helper = .outdated("?")
+            // Keep the last status: one garbled reply is a hiccup. Only a service that
+            // never answers in a form we understand is treated as outdated.
+            badReplies += 1
+            if fromPoll && badReplies == 1 { show(error: IPCError.badReply.localizedDescription) }
+            if badReplies >= 3 && status == nil { setHelper(.outdated("?")) }
         default:
             // .timeout: the helper is alive but busy — keep what we know.
             break
@@ -411,26 +505,32 @@ final class AppModel: ObservableObject {
         Task {
             let stuck = await NetCheck.tunnelDNSInUse()
             dnsCheckRunning = false
-            tunnelDNSStuck = stuck && helper != .ok
+            let v = stuck && helper != .ok
+            if tunnelDNSStuck != v { tunnelDNSStuck = v }
         }
     }
 
     // MARK: - Actions
 
-    /// Sends a request, applies any status it returns, reports errors. Returns nil on failure.
-    @discardableResult
-    func perform(_ req: Request, timeout: TimeInterval = 15, reportErrors: Bool = true) async -> Reply? {
+    /// Sends a request, applies any status it returns, reports errors.
+    private func send(_ req: Request, timeout: TimeInterval, reportErrors: Bool) async -> Result<Reply, Error> {
         do {
             let r = try await Daemon.send(req, timeout: timeout)
             actionGeneration += 1
             if let s = r.status { apply(s) }
-            return r
+            return .success(r)
         } catch {
             actionGeneration += 1
-            handleTransport(error)
+            handleTransport(error, fromPoll: false)
             if reportErrors { show(error: error.localizedDescription) }
-            return nil
+            return .failure(error)
         }
+    }
+
+    /// Sends a request, applies any status it returns, reports errors. Returns nil on failure.
+    @discardableResult
+    func perform(_ req: Request, timeout: TimeInterval = 15, reportErrors: Bool = true) async -> Reply? {
+        try? await send(req, timeout: timeout, reportErrors: reportErrors).get()
     }
 
     func show(error: String) {
@@ -507,10 +607,6 @@ final class AppModel: ObservableObject {
 
     // MARK: - Speed test history (kept locally)
 
-    private var speedClearedBefore: Date {
-        Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: Self.speedClearedKey))
-    }
-
     private func recordSpeedTest(_ t: SpeedTestResult) {
         guard t.date > speedClearedBefore,
               !speedHistory.contains(where: { abs($0.date.timeIntervalSince(t.date)) < 0.5 }) else { return }
@@ -522,7 +618,8 @@ final class AppModel: ObservableObject {
 
     /// Clears the history; the daemon's last result stays hidden until a newer test runs.
     func clearSpeedHistory() {
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.speedClearedKey)
+        speedClearedBefore = Date()
+        UserDefaults.standard.set(speedClearedBefore.timeIntervalSince1970, forKey: Self.speedClearedKey)
         speedHistory = []
         saveSpeedHistory()
     }
@@ -533,27 +630,44 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: - Quit (turns the VPN off)
+    // MARK: - Quit
 
+    /// Logout, restart and shutdown leave the VPN as it is (the kill switch stays
+    /// fail-closed across reboots, and the service reconnects on its own). Only an
+    /// explicit Quit turns the VPN off — waiting at most ~10 s.
     func shouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         if readyToTerminate { return .terminateNow }
         guard !quitting else { return .terminateLater }
-        quitting = true
         pendingLaunchConnect = false
         pollTask?.cancel()
+        if Self.isSessionEnding() {
+            readyToTerminate = true
+            return .terminateNow
+        }
+        quitting = true
         installTask?.cancel()
         Task {
             // Let an in-flight connect/disconnect finish first, so it can't undo the disconnect.
-            let deadline = Date().addingTimeInterval(45)
+            let deadline = Date().addingTimeInterval(4)
             while vpnActionInFlight && Date() < deadline {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            // Best effort: if the helper is missing this fails fast.
-            _ = try? await Daemon.send(Request(.disconnect), timeout: 25)
+            // Best effort: if the helper is missing this fails fast. The service
+            // finishes turning off even if we stop waiting.
+            _ = try? await Daemon.send(Request(.disconnect), timeout: 6)
             readyToTerminate = true
             app.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    /// True when macOS is quitting us for logout / restart / shutdown.
+    private static func isSessionEnding() -> Bool {
+        guard let ev = NSAppleEventManager.shared().currentAppleEvent,
+              let reason = ev.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.enumCodeValue else { return false }
+        let sessionEnd: [OSType] = [kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart,
+                                    kAEShutDown, kAEShowShutdownDialog].map { OSType($0) }
+        return sessionEnd.contains(reason)
     }
 
 #if DEBUG
@@ -574,6 +688,7 @@ final class AppModel: ObservableObject {
 
 /// Menu bar icon pulse while connecting. Kept out of AppModel so the ~11 Hz
 /// ticks re-render only the menu bar label, not every view observing the model.
+/// With Reduce Motion on, the icon stays still.
 @MainActor
 final class IconPulse: ObservableObject {
     static let shared = IconPulse()
@@ -582,7 +697,7 @@ final class IconPulse: ObservableObject {
     private var step = 0
 
     func set(animating: Bool) {
-        if animating {
+        if animating && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             guard timer == nil else { return }
             let t = Timer(timeInterval: 0.09, repeats: true) { _ in
                 Task { @MainActor in IconPulse.shared.tick() }

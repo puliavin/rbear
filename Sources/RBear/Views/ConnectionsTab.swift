@@ -5,6 +5,7 @@ struct ConnectionsTab: View {
     @EnvironmentObject var model: AppModel
     @State private var connections: [ConnectionInfo] = []
     @State private var loaded = false
+    @Environment(\.uiVisible) private var visible
 
     var body: some View {
         VStack(spacing: 16) {
@@ -27,7 +28,9 @@ struct ConnectionsTab: View {
             }
         }
         .padding(20)
-        .task {
+        // Polls only while the dashboard is on screen (the window outlives being closed).
+        .task(id: visible) {
+            guard visible else { return }
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -103,7 +106,8 @@ struct ConnectionsTab: View {
     // MARK: Pools
 
     private func pool(_ title: String, symbol: String, tint: Color, group: ProxyGroup, s: DaemonStatus) -> some View {
-        let items = s.proxies.filter { $0.group == group }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        // While the VPN is off the pools don't run: show that, not stale entries.
+        let items = (s.desiredOn ? s.proxies : []).filter { $0.group == group }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let up = items.filter { $0.state == .up }.count
         let down = items.filter { $0.state == .down }.count
         let pending = items.count - up - down
@@ -114,8 +118,7 @@ struct ConnectionsTab: View {
                 if pending > 0 { counter(pending, BP.honey, "waiting") }
             }), stretch: true) {
             if items.isEmpty {
-                Text(group == .realtime ? "Separate pool for calls is off" : "No data")
-                    .foregroundStyle(BP.ink2).font(.r(13))
+                Text(emptyText(group, s)).foregroundStyle(BP.ink2).font(.r(13))
             } else {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, p in
@@ -140,6 +143,12 @@ struct ConnectionsTab: View {
         }
     }
 
+    private func emptyText(_ group: ProxyGroup, _ s: DaemonStatus) -> String {
+        if !s.desiredOn { return "VPN is off" }
+        if group == .realtime && s.settings.realtimePoolSize == 0 { return "Separate pool for calls is off" }
+        return s.phase == .connecting ? "Starting…" : "No data"
+    }
+
     private func counter(_ n: Int, _ c: Color, _ help: String) -> some View {
         HStack(spacing: 4) {
             Circle().fill(c).frame(width: 7, height: 7)
@@ -148,6 +157,8 @@ struct ConnectionsTab: View {
         .padding(.horizontal, 8).padding(.vertical, 3)
         .background(Capsule().fill(c.opacity(0.14)))
         .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(n) \(help)")
     }
 
     private func color(_ state: ProxyState) -> Color {

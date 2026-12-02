@@ -2,7 +2,17 @@ import Foundation
 
 /// Every filesystem location and constant shared by the app and the daemon.
 public enum RB {
-    public static let version = "2.0.3"
+    public static let version = "2.1.0"
+
+    /// Compares dotted versions ("2.0.10" > "2.0.9"); unknown parts count as 0.
+    public static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l < r ? .orderedAscending : .orderedDescending }
+        }
+        return .orderedSame
+    }
 
     // Installed layout (root-owned)
     public static let installDir = "/usr/local/libexec/rbear"

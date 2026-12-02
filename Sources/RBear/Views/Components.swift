@@ -68,18 +68,6 @@ struct StatTile: View {
     }
 }
 
-/// Bear in any state, drawn as the (static) menu bar icon. Kept for tiny sizes.
-struct BearView: View {
-    var state: BearState
-    var height: CGFloat
-    var body: some View {
-        let img = BearIcon.image(state, height: height)
-        Image(nsImage: img)
-            .renderingMode(state.isTemplate ? .template : .original)
-            .foregroundStyle(BP.ink2)
-    }
-}
-
 /// Shared layout of a tinted banner: icon, title, text, action.
 struct BannerCard<Action: View>: View {
     var tint: Color
@@ -112,26 +100,55 @@ struct BannerCard<Action: View>: View {
     }
 }
 
-/// Prominent call to install / repair the helper.
+/// Prominent call to install / repair the helper. While the helper can't be
+/// reached, it also offers the emergency off (unless the big emergency banner does).
 struct HelperBanner: View {
     @EnvironmentObject var model: AppModel
     var compact = false
 
+    private var showEmergencyButton: Bool { model.helperUnreachable && !model.showEmergency }
+
     var body: some View {
-        BannerCard(tint: BP.honey, ink: BP.honeyInk, symbol: model.helper == .noPermission ? "lock.fill" : "wrench.and.screwdriver.fill",
+        BannerCard(tint: BP.honey, ink: BP.honeyInk, symbol: symbol,
                    title: model.helper.title, text: model.helper.detail, compact: compact) {
-            if model.helper.needsInstall {
-                Button {
-                    model.installHelper()
-                } label: {
-                    HStack(spacing: 8) {
-                        if model.installingHelper { Spinner(tint: BP.onHoney) }
-                        Text(model.installingHelper ? "Installing…" : model.helper.buttonTitle)
+            if model.helper.needsInstall || showEmergencyButton {
+                let layout = compact ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    if model.helper.needsInstall {
+                        Button {
+                            model.installHelper()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if model.installingHelper { Spinner(tint: BP.onHoney) }
+                                Text(model.installingHelper ? "Installing…" : model.helper.buttonTitle)
+                            }
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .honey, height: compact ? 36 : 40, fullWidth: compact))
+                        .disabled(model.installingHelper)
+                    }
+                    if showEmergencyButton {
+                        Button {
+                            model.emergencyOff()
+                        } label: {
+                            HStack(spacing: 8) {
+                                if model.emergencyRunning { Spinner(tint: BP.ink2) }
+                                Text(model.emergencyRunning ? "Turning off…" : "Emergency VPN off")
+                            }
+                        }
+                        .buttonStyle(PillButtonStyle(kind: .calm, height: compact ? 32 : 40, fullWidth: compact))
+                        .disabled(model.emergencyRunning)
+                        .help("Removes the kill switch and restores DNS without the VPN service (asks for your Mac password)")
                     }
                 }
-                .buttonStyle(PillButtonStyle(kind: .honey, height: compact ? 36 : 40, fullWidth: compact))
-                .disabled(model.installingHelper)
             }
+        }
+    }
+
+    private var symbol: String {
+        switch model.helper {
+        case .noPermission: return "lock.fill"
+        case .newer: return "arrow.down.circle.fill"
+        default: return "wrench.and.screwdriver.fill"
         }
     }
 }
@@ -186,6 +203,7 @@ struct ErrorBanner: View {
                 }
                 .buttonStyle(.plain)
                 .help("Hide")
+                .accessibilityLabel("Hide message")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -194,15 +212,34 @@ struct ErrorBanner: View {
     }
 }
 
-/// Live "since" duration that ticks every second.
+/// Live "since" duration that ticks every second while its window / popover is visible.
 struct LiveDuration: View {
     var since: Date?
     var placeholder = "—"
+    @Environment(\.uiVisible) private var visible
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            Text(since.map { Fmt.duration(ctx.date.timeIntervalSince($0)) } ?? placeholder)
-                .monospacedDigit()
+        if visible {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in text(ctx.date) }
+        } else {
+            text(Date())
         }
+    }
+    private func text(_ now: Date) -> some View {
+        Text(since.map { Fmt.duration(now.timeIntervalSince($0)) } ?? placeholder)
+            .monospacedDigit()
+    }
+}
+
+private struct UIVisibleKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// Whether the hosting popover / window is on screen. Timers and polling
+    /// loops pause while it isn't.
+    var uiVisible: Bool {
+        get { self[UIVisibleKey.self] }
+        set { self[UIVisibleKey.self] = newValue }
     }
 }
 
