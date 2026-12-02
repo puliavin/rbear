@@ -145,7 +145,7 @@ struct EmergencyBanner: View {
     var body: some View {
         BannerCard(tint: BP.berry, ink: BP.berryInk, symbol: "exclamationmark.octagon.fill",
                    title: "Интернет может не работать",
-                   text: "Помощник недоступен, а DNS всё ещё направлен в туннель (\(RB.tunDNS)). Аварийное выключение снимет kill switch и вернёт прямой интернет; затем помощника нужно будет переустановить.",
+                   text: "Служба VPN не отвечает, а защита всё ещё перекрывает интернет. Аварийное выключение вернёт обычный интернет (macOS попросит пароль от Mac). Потом службу VPN можно будет установить заново.",
                    compact: compact) {
             Button {
                 model.emergencyOff()

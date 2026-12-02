@@ -49,7 +49,7 @@ struct SettingsTab: View {
             Button("Удалить", role: .destructive) { uninstall() }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("VPN будет выключен, системный помощник и настройки удалены. Ключ туннеля на сервере останется в ~/.ssh/authorized_keys. Приложение закроется.")
+            Text("VPN будет выключен, служба VPN и настройки удалены. Ключ туннеля на сервере останется в ~/.ssh/authorized_keys. Приложение закроется.")
         }
     }
 
@@ -147,7 +147,7 @@ struct SettingsTab: View {
                 if let e = loginError {
                     Text(e).font(.r(12)).foregroundStyle(BP.berryInk).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                SettingRow("Помощник") {
+                SettingRow("Служба VPN") {
                     Spacer(minLength: 0)
                     Text(model.helper == .ok ? "работает, версия \(model.status?.version ?? "?")" : model.helper.title)
                         .font(.r(13))
@@ -171,7 +171,7 @@ struct SettingsTab: View {
             IconBadge(symbol: "trash.fill", tint: BP.berry, size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Удалить rbear").font(.r(15, .medium)).foregroundStyle(BP.berryInk)
-                Text("Выключает VPN, снимает kill switch, восстанавливает DNS и удаляет помощника.")
+                Text("Выключает VPN, снимает kill switch, восстанавливает DNS и удаляет службу VPN.")
                     .font(.r(12)).foregroundStyle(BP.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }

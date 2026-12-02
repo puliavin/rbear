@@ -88,7 +88,7 @@ struct MenuContent: View {
             Text("Выключаю VPN и выхожу…")
         } else {
             switch model.helper {
-            case .unknown: Text("Ищу помощника…")
+            case .unknown: Text("Запускаюсь…")
             case .ok:
                 if model.needsSetup {
                     Text("Укажите сервер — и в путь")
@@ -107,7 +107,7 @@ struct MenuContent: View {
                     }
                 }
             case .noPermission: Text("Нужна учётная запись администратора")
-            default: Text("Без помощника медведь не может работать")
+            default: Text("Нужна служба VPN — см. ниже")
             }
         }
     }

@@ -20,7 +20,7 @@ struct ProtectionTab: View {
                     dnsCard(s)
                     leakCard(s)
                 } else {
-                    EmptyHint(symbol: "lock.shield", text: "Нет данных от помощника")
+                    EmptyHint(symbol: "lock.shield", text: "Нет данных от службы VPN")
                 }
             }
             .padding(20)

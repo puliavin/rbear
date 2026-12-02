@@ -68,7 +68,7 @@ struct LogTab: View {
 #if DEBUG
         if model.debugFrozen { lines = DebugRender.mockLog(); return }
 #endif
-        guard model.helper == .ok else { error = "Помощник недоступен"; return }
+        guard model.helper == .ok else { error = "Служба VPN недоступна"; return }
         do {
             let r = try await Daemon.send(Request(.logs, lines: 300), timeout: 8)
             let new = r.logs ?? []

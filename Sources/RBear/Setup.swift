@@ -147,14 +147,14 @@ final class SetupRunner: ObservableObject {
             let r = try await Daemon.send(Request(.prepareSetup, server: server), timeout: 30)
             pub = (r.publicKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            return fail(1, "Помощник не смог подготовить ключ", error.localizedDescription)
+            return fail(1, "Служба VPN не смогла подготовить ключ", error.localizedDescription)
         }
         if Task.isCancelled { return }
         let fields = pub.split(separator: " ", omittingEmptySubsequences: true)
         guard fields.count >= 2, RB.hostKeyTypes.contains(String(fields[0])) || fields[0].hasPrefix("ssh-"),
               fields[1].range(of: "^[A-Za-z0-9+/=]+$", options: .regularExpression) != nil,
               !pub.contains("'"), !pub.contains("\n"), !pub.contains("\\") else {
-            return fail(1, "Помощник вернул некорректный публичный ключ", pub)
+            return fail(1, "Служба VPN вернула некорректный ключ", pub)
         }
         let keyBody = String(fields[1])
         set(1, .done, note: String(fields[0]))

@@ -35,7 +35,7 @@ extension DashTab {
         case .stability: return "Доступность, задержка и перерывы"
         case .protection: return "Kill switch, DNS и проверка утечек"
         case .settings: return "Соединения и система"
-        case .log: return "Журнал помощника rbeard"
+        case .log: return "Журнал службы VPN"
         }
     }
 }

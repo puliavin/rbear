@@ -11,7 +11,7 @@ struct ServersTab: View {
         ScrollView {
             VStack(spacing: 14) {
                 if model.helper != .ok {
-                    EmptyHint(symbol: "server.rack", text: "Серверы появятся, когда заработает помощник")
+                    EmptyHint(symbol: "server.rack", text: "Серверы появятся, когда заработает служба VPN")
                         .padding(.vertical, 40)
                         .bearCard()
                 } else if !model.hasServers {

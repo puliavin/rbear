@@ -96,7 +96,36 @@ enum Probes {
         ("Cloudflare", "https://1.1.1.1/cdn-cgi/trace"),
     ]
 
+    /// /64 prefixes of this Mac's own global IPv6 addresses (excluding the tunnel).
+    static func localIPv6Prefixes() -> Set<String> {
+        var out = Set<String>()
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0, let first = ifap else { return out }
+        defer { freeifaddrs(ifap) }
+        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard let sa = p.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET6) else { continue }
+            let name = String(cString: p.pointee.ifa_name)
+            if name.hasPrefix("utun") || name == "lo0" { continue }
+            var a = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+            let bytes = withUnsafeBytes(of: &a) { Array($0) }
+            guard bytes[0] & 0xE0 == 0x20 else { continue }   // global unicast 2000::/3
+            out.insert(stride(from: 0, to: 8, by: 2).map { String(format: "%x", UInt16(bytes[$0]) << 8 | UInt16(bytes[$0 + 1])) }.joined(separator: ":"))
+        }
+        return out
+    }
+
+    static func ipv6Prefix(_ s: String) -> String? {
+        var a = in6_addr()
+        guard inet_pton(AF_INET6, s, &a) == 1 else { return nil }
+        let b = withUnsafeBytes(of: &a) { Array($0) }
+        return stride(from: 0, to: 8, by: 2).map { String(format: "%x", UInt16(b[$0]) << 8 | UInt16(b[$0 + 1])) }.joined(separator: ":")
+    }
+
+    /// The server fetches pages on our behalf; a dual-stack server may reach a
+    /// service over IPv6 and show ITS IPv6. That is fine. An address is a leak
+    /// only if it is another IPv4, or an IPv6 from this Mac's own networks.
     static func leakCheck(expected: String) -> LeakCheckResult {
+        let mine = localIPv6Prefixes()
         let probes = leakServices.map { (name, url) -> LeakCheckResult.Probe in
             let (d, code, _, err) = get(url, timeout: 8)
             guard code == 200, let d else { return .init(service: name, ip: nil, ok: false, error: err ?? "ответ HTTP \(code)") }
@@ -105,6 +134,10 @@ enum Probes {
                 text = text.lines.first { $0.hasPrefix("ip=") }.map { String($0.dropFirst(3)) } ?? ""
             }
             let ip = text.trimmed
+            if ip.contains(":"), let pfx = ipv6Prefix(ip) {
+                return .init(service: name, ip: ip, ok: !mine.contains(pfx),
+                             error: mine.contains(pfx) ? "это IPv6 вашего Mac — трафик идёт мимо туннеля" : nil)
+            }
             return .init(service: name, ip: ip, ok: ip == expected, error: nil)
         }
         return LeakCheckResult(date: Date(), expectedIP: expected, probes: probes)

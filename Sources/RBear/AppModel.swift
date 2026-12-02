@@ -24,12 +24,12 @@ enum HelperState: Equatable {
 
     var title: String {
         switch self {
-        case .unknown: return "Проверка помощника…"
-        case .ok: return "Помощник работает"
-        case .notInstalled: return "Помощник не установлен"
-        case .notRunning: return "Помощник не отвечает"
-        case .outdated(let v): return v == "?" ? "Помощник устарел" : "Помощник устарел (\(v))"
-        case .noPermission: return "Нет доступа к помощнику"
+        case .unknown: return "Проверяю службу VPN…"
+        case .ok: return "Служба VPN работает"
+        case .notInstalled: return "Установите службу VPN"
+        case .notRunning: return "Служба VPN не отвечает"
+        case .outdated: return "RBear обновился"
+        case .noPermission: return "Нет прав на управление VPN"
         }
     }
 
@@ -37,11 +37,11 @@ enum HelperState: Equatable {
         switch self {
         case .unknown, .ok: return ""
         case .notInstalled:
-            return "rbear нужна системная служба, которая управляет туннелем, kill switch и DNS. Установка требует пароль администратора."
+            return "Служба VPN — фоновая часть RBear: она включает туннель и защиту от утечек. Её нужно установить один раз — macOS попросит пароль от Mac."
         case .notRunning:
-            return "Служба rbeard не отвечает. Переустановка обычно помогает."
+            return "Фоновая часть RBear перестала отвечать. Переустановка обычно помогает — macOS попросит пароль от Mac."
         case .outdated:
-            return "Версия службы не совпадает с приложением (нужна \(RB.version)). Обновите помощника."
+            return "Осталось обновить службу VPN до новой версии (\(RB.version)). Это займёт пару секунд — macOS попросит пароль от Mac. VPN при этом не выключится."
         case .noPermission:
             return "Управлять VPN могут только администраторы этого Mac. Войдите под учётной записью администратора."
         }
@@ -49,9 +49,9 @@ enum HelperState: Equatable {
 
     var buttonTitle: String {
         switch self {
-        case .outdated: return "Обновить помощника"
-        case .notRunning: return "Переустановить помощника"
-        default: return "Установить помощника"
+        case .outdated: return "Обновить службу VPN"
+        case .notRunning: return "Переустановить службу VPN"
+        default: return "Установить службу VPN"
         }
     }
 }
@@ -304,7 +304,7 @@ final class AppModel: ObservableObject {
     var stateTitle: String {
         switch helper {
         case .ok: return status?.phase.title ?? "—"
-        case .unknown: return "Подключение к помощнику…"
+        case .unknown: return "Запускаюсь…"
         default: return helper.title
         }
     }
@@ -473,12 +473,12 @@ final class AppModel: ObservableObject {
                 }
                 // No auto-connect here: a pending launch connect (if any) fires from apply().
                 if helper != .ok && !Task.isCancelled {
-                    show(error: "Помощник установлен, но не отвечает. Попробуйте ещё раз или посмотрите \(RB.logFile).")
+                    show(error: "Служба VPN установлена, но не отвечает. Попробуйте ещё раз или посмотрите журнал \(RB.logFile).")
                 }
             } catch Helper.Failure.cancelled {
                 // user dismissed the password prompt
             } catch {
-                show(error: "Не удалось установить помощника: \(error.localizedDescription)")
+                show(error: "Не удалось установить службу VPN: \(error.localizedDescription)")
             }
         }
     }

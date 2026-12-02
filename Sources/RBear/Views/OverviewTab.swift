@@ -88,7 +88,7 @@ struct OverviewTab: View {
                         .font(.r(13))
                     }
                 } else if model.helper.needsAttention {
-                    Text("Медведю нужен помощник — без него туннель не построить.")
+                    Text("Чтобы медведь заработал, установите службу VPN — это один раз и с паролем от Mac.")
                         .font(.r(15)).foregroundStyle(BP.ink2)
                 }
                 if model.helper == .ok {

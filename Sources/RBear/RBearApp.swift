@@ -3,25 +3,64 @@ import AppKit
 import Combine
 import RBearCore
 
+/// Pure AppKit entry point. (A SwiftUI `App` needs at least one scene, and its
+/// placeholder Settings scene pops up as an empty window when the app is re-opened.)
+/// The menu bar item and the dashboard are AppKit too (see StatusBarController
+/// and DashboardWindow): an NSPopover follows its content size, MenuBarExtra doesn't.
 @main
-struct RBearApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-
-    init() {
+enum RBearMain {
+    static func main() {
 #if DEBUG
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--render-icons") {
             let dir = i + 1 < args.count ? args[i + 1] : FileManager.default.currentDirectoryPath
-            BearIcon.renderDebug(to: dir)
+            MainActor.assumeIsolated { BearIcon.renderDebug(to: dir) }
             exit(0)
         }
 #endif
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.mainMenu = MainMenu.make()
+        withExtendedLifetime(delegate) { app.run() }
     }
+}
 
-    // The menu bar item and the dashboard window are plain AppKit (see StatusBarController
-    // and DashboardWindow): an NSPopover follows its content size, MenuBarExtra doesn't.
-    var body: some Scene {
-        Settings { EmptyView() }
+/// Minimal main menu so ⌘Q, ⌘W and copy/paste in text fields work.
+enum MainMenu {
+    static func make() -> NSMenu {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Открыть панель", action: #selector(AppDelegate.openDashboard(_:)), keyEquivalent: "0")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Скрыть RBear", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Выйти (выключит VPN)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Правка")
+        edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Повторить", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Скопировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Выбрать все", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+
+        let winItem = NSMenuItem()
+        let win = NSMenu(title: "Окно")
+        win.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        winItem.submenu = win
+        main.addItem(winItem)
+        return main
     }
 }
 
@@ -60,6 +99,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Opening the app again (Finder, Spotlight, `open`) pops up the bear menu.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated { StatusBarController.shared?.showPopover() }
+        return false
+    }
+
+    @objc func openDashboard(_ sender: Any?) {
+        MainActor.assumeIsolated { Dashboard.open() }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated { AppModel.shared.shouldTerminate(sender) }
@@ -154,6 +203,13 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
+    }
+
+    func showPopover() {
+        guard !popover.isShown, let button = item.button else { return }
+        NSApp.activate()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.contentViewController?.view.window?.makeKey()
     }
 
     func closePopover() {

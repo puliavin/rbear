@@ -43,7 +43,7 @@ enum DebugRender {
         popover("nopermission", nil, .noPermission)
         popover("outdated", nil, .outdated("0.9"))
         popover("unknown", nil, .unknown)
-        popover("errmsg", mock(), .ok, error: "Не удалось подключиться к помощнику: превышено время ожидания.")
+        popover("errmsg", mock(), .ok, error: "Служба VPN не ответила вовремя.")
         model.errorMessage = nil
 
         // Dashboard, every tab.
