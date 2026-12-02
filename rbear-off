@@ -1,0 +1,85 @@
+#!/bin/bash
+# rbear-off — emergency switch: turn rbear off and restore direct internet.
+#
+# Deliberately standalone: depends on nothing else in rbear (no app, no
+# helper, no config), never aborts on errors, and works offline. The installer
+# copies it to /usr/local/bin/rbear-off (so `sudo rbear-off` works from any
+# folder) and /usr/local/libexec/rbear/rbear-off; the app runs it for
+# "Удалить rbear" (--uninstall) and for the emergency off button.
+#
+#   sudo rbear-off              stop VPN, remove kill switch, restore DNS
+#   sudo rbear-off --uninstall  the above + remove every installed rbear file
+
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+LABELS="com.rbear.daemon com.rbear.tunnel"   # current + bash-era
+STATE=/var/db/rbear
+TUN_DNS=198.18.0.2
+ANCHOR=com.apple/rbear
+
+if [ "$(id -u)" != 0 ]; then
+    echo "rbear-off: must run as root (use sudo)" >&2
+    exit 1
+fi
+
+# 1. Stop the service (launchd kills the daemon and mihomo with it) and
+#    record "off" so a later reinstall doesn't switch the VPN straight back on.
+[ -d "$STATE" ] && echo off > "$STATE/desired"
+for L in $LABELS; do
+    launchctl bootout "system/$L" 2>/dev/null
+    rm -f "/Library/LaunchDaemons/$L.plist" 2>/dev/null
+    i=0
+    while [ $i -lt 20 ] && launchctl print "system/$L" >/dev/null 2>&1; do
+        sleep 0.5; i=$((i + 1))
+    done
+done
+pkill -9 -f '/rbeard --daemon' 2>/dev/null
+pkill -f "mihomo -d $STATE" 2>/dev/null
+sleep 0.5
+pkill -9 -f "mihomo -d $STATE" 2>/dev/null
+rm -f /var/run/rbear.sock /var/run/rbeard.pid
+
+# 2. Remove the kill switch and release our pf reference.
+pfctl -a "$ANCHOR" -F all >/dev/null 2>&1
+for f in /var/run/rbear-pf-token "$STATE/pf-token"; do
+    [ -s "$f" ] && pfctl -X "$(cat "$f")" >/dev/null 2>&1
+    rm -f "$f"
+done
+
+# 3. Restore DNS of every service still pointing into the tunnel: to the
+#    saved original if we have one, otherwise back to automatic (DHCP).
+B="$STATE/dns-backup"
+networksetup -listallnetworkservices 2>/dev/null | tail -n +2 | sed 's/^\*//' |
+while IFS= read -r svc; do
+    [ -n "$svc" ] || continue
+    cur="$(networksetup -getdnsservers "$svc" 2>/dev/null)"
+    orig=""
+    [ -f "$B" ] && orig="$(awk -F'\t' -v s="$svc" '$1 == s { print $2; exit }' "$B")"
+    case "$orig" in *198.18.*|*"aren't"*|*rror*|Empty) orig="" ;; esac
+    case "$cur" in *"$TUN_DNS"*) ;; *) continue ;; esac   # only touch services we redirected
+    # shellcheck disable=SC2086
+    networksetup -setdnsservers "$svc" ${orig:-Empty} 2>/dev/null
+    echo "DNS restored: $svc -> ${orig:-automatic (DHCP)}"
+done
+rm -f "$B"
+dscacheutil -flushcache 2>/dev/null
+killall -HUP mDNSResponder 2>/dev/null
+
+# 4. Optional uninstall.
+if [ "${1:-}" = "--uninstall" ]; then
+    rm -rf "$STATE" /usr/local/libexec/rbear /etc/newsyslog.d/rbear.conf /var/log/rbear.log /var/log/rbear.stderr.log
+    rm -f /usr/local/bin/rbear-off /usr/local/sbin/rbear-off /var/log/rbear.log.0
+    echo "rbear uninstalled from this Mac (the RBear app itself stays in Applications)."
+    echo "(The server still has a forwarding-only"
+    echo "'rbear-tunnel' line in ~/.ssh/authorized_keys — remove it if you like.)"
+fi
+
+# 5. Report.
+left="$(pfctl -a "$ANCHOR" -s rules 2>/dev/null | wc -l | tr -d ' ')"
+loaded=0
+for L in $LABELS; do launchctl print "system/$L" >/dev/null 2>&1 && loaded=1; done
+if [ "$left" = 0 ] && [ "$loaded" = 0 ]; then
+    echo "rbear is OFF. Direct internet restored."
+else
+    echo "WARNING: rbear may not be fully off (service loaded or $left kill switch rules left)." >&2
+    exit 1
+fi
