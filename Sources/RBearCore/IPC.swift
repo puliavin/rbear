@@ -46,10 +46,10 @@ public enum IPCError: Error, LocalizedError {
     case remote(String)              // the helper reported an error
     public var errorDescription: String? {
         switch self {
-        case .daemonUnavailable(let s): return "Помощник rbear не запущен (\(s))"
-        case .noPermission: return "Нет доступа к помощнику rbear: нужна учётная запись администратора"
-        case .timeout: return "Помощник rbear не ответил вовремя"
-        case .badReply: return "Непонятный ответ помощника rbear"
+        case .daemonUnavailable(let s): return "Служба VPN не запущена (\(s))"
+        case .noPermission: return "Нет прав на управление VPN: нужна учётная запись администратора"
+        case .timeout: return "Служба VPN не ответила вовремя"
+        case .badReply: return "Непонятный ответ службы VPN"
         case .remote(let s): return s
         }
     }

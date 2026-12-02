@@ -54,7 +54,7 @@ final class Controller {
             st.desiredOn = Store.desiredOn
             syncSettingsState()
             setPhase(Store.desiredOn ? .connecting : (st.setupDone ? .off : .notSetUp),
-                     Store.desiredOn ? "Запуск помощника…" : nil)
+                     Store.desiredOn ? "Запуск службы VPN…" : nil)
             publish()
         }
         q.async { [self] in

@@ -69,7 +69,7 @@ final class SocketServer {
         if let req = try? JSON.decoder.decode(Request.self, from: data) {
             reply = handler(req)
         } else {
-            reply = .fail("Непонятный запрос (версии приложения и помощника не совпадают?)")
+            reply = .fail("Непонятный запрос (версии приложения и службы VPN не совпадают?)")
         }
         guard var out = try? JSON.encoder.encode(reply) else { return }
         out.append(0x0A)

@@ -1,121 +1,273 @@
-# RBear
+<p align="center">
+  <img src="docs/images/mascot-light.png" width="640" alt="The rbear mascot">
+</p>
 
-A full-device VPN for macOS that runs over plain SSH, with a fail-closed kill
-switch and a menu bar app. The server needs nothing but a stock `sshd`: no
-packages and no daemons.
+<h1 align="center">rbear 🐻</h1>
 
-## Emergency: no internet?
+<p align="center">
+  <b>A fast and safe VPN for your Mac.</b><br>
+  It works with any server that has SSH, and you do not need to install anything on the server.
+</p>
 
-```bash
-sudo rbear-off
-```
+<p align="center">
+  <img src="docs/images/popover-connected-light.png" width="300" alt="The rbear menu: connected">
+  &nbsp;&nbsp;
+  <img src="docs/images/popover-off-light.png" width="300" alt="The rbear menu: off">
+</p>
 
-This works from any folder, even if the app or the helper is broken. It stops
-the helper, removes the kill switch and restores DNS. When the helper is down
-but the kill switch is still on, the app also shows an emergency-off button
-that runs the same script. If even that is gone:
+---
 
-```bash
-for L in com.rbear.daemon com.rbear.tunnel; do sudo launchctl bootout system/$L; sudo rm -f /Library/LaunchDaemons/$L.plist; done
-sudo pfctl -a com.apple/rbear -F all
-networksetup -listallnetworkservices | tail -n +2 | sed 's/^\*//' | while IFS= read -r s; do sudo networksetup -setdnsservers "$s" Empty; done
-```
+## What is rbear?
+
+rbear sends **all** the internet traffic from your Mac through **your own
+server**. Websites see the IP address of your server, not your home IP.
+
+- 🧸 **Easy.** It is a small bear in the menu bar. Click it, then click "Включить" (Turn on).
+- ⚡ **Fast.** It uses several SSH connections at the same time, so it is fast:
+  usually tens or hundreds of Mbit/s.
+- 🔒 **Safe.** It has a *kill switch*. If the tunnel breaks, your Mac does not
+  use the normal internet. Nothing leaks.
+- 🖥️ **Nothing on the server.** The server only needs normal SSH, the same
+  SSH you use to log in.
+- 📞 **Calls work.** Zoom and Google Meet get their own SSH connections, so
+  calls stay smooth.
+
+> The app is in Russian. This guide shows each Russian button name with its
+> English meaning in brackets, for example "Включить" (Turn on).
+
+---
+
+## What you need
+
+- A Mac with **macOS 14** or newer.
+- **Xcode Command Line Tools**. To install them, open Terminal and run
+  `xcode-select --install`.
+- **Homebrew** (https://brew.sh).
+- A **server with SSH**, for example a cheap Linux VPS, and an SSH key that
+  can log in to it. Check it like this:
+  ```bash
+  ssh root@YOUR.SERVER.IP
+  ```
+  If your key has a password, add it to the macOS keychain once:
+  ```bash
+  ssh-add --apple-use-keychain ~/.ssh/id_rsa
+  ```
+
+---
 
 ## Install
 
-On any Mac running macOS 14 or newer, with the Xcode command line tools
-installed:
+Open Terminal and run:
 
 ```bash
 git clone https://github.com/puliavin/rbear.git
 cd rbear
-make install                  # checks deps (installs mihomo via Homebrew), builds, installs /Applications/RBear.app
+make install
 open /Applications/RBear.app
 ```
 
-Other `make` targets:
+`make install` checks everything, installs `mihomo` (the tunnel engine) with
+Homebrew, builds the app and copies it to **Applications**.
 
-| Target | |
+### First start
+
+1. A **bear appears in the menu bar** at the top of the screen. Click it.
+2. Click **"Установить службу VPN"** (Install the VPN service). macOS asks for
+   your Mac password. You do this **only once**. The VPN service is the
+   background part of rbear. It turns the tunnel and the protection on and off.
+3. Click **"Добавить сервер"** (Add server). Type the server IP, the SSH user
+   (often `root`) and, if you want, a name like "London".
+4. rbear sets up the server for you. It:
+   - checks that SSH works;
+   - adds a special tunnel key to the server. This key can only make
+     tunnels: it cannot open a shell, so it is safe;
+   - saves the server's fingerprint, so nobody can pretend to be your server.
+
+<p align="center">
+  <img src="docs/images/setup-light.png" width="520" alt="Server setup steps">
+</p>
+
+5. Click **"Включить"** (Turn on). The bear turns **green**. Done! 🎉
+
+---
+
+## How to use it
+
+### The bear in the menu bar
+
+The bear's colour shows what is happening:
+
+| Bear | What it means |
 |---|---|
-| `make app` | build `.build/app/RBear.app` without installing |
-| `make test` | run the unit tests |
-| `make deps` | check prerequisites only |
+| 😴 grey, sleeping | VPN is **off**. You use the normal internet. |
+| 🟡 yellow | VPN is **connecting**. |
+| 🟢 green | VPN is **on**. You are protected. |
+| 🟢 green with a yellow dot | VPN is on, but some SSH connections are down. It still works. |
+| 🔴 red | VPN **cannot reach the server**. The internet is **blocked** to keep you safe. |
 
-On first launch the app asks for your administrator password once, to
-install its helper. Then add your server(s).
+<p align="center">
+  <img src="docs/images/popover-error-light.png" width="300" alt="Error: no connection to the server">
+</p>
 
-- **Servers.** Add, remove and rename SSH servers in the app.
-  - The default server is the one "Включить" uses, and you can switch servers
-    while the VPN is on.
-  - Each server is set up once: the app installs a forwarding-only tunnel key
-    on it and pins its host keys.
-- **SSH key.** Setup uses your own SSH key: either the one in your agent or
-  keychain (`ssh-add --apple-use-keychain ~/.ssh/id_rsa`), or a key file you
-  pick in Settings.
-- **Launching the app** turns the VPN on with the default server.
-- **Quit** turns the VPN off and restores direct internet.
+Click the bear to open the menu. You can:
 
-## Architecture
+- turn the VPN **on or off**;
+- see the **ping**, **download** and **upload** speed;
+- see which **server** you use, and **change** it with "Сменить" (Change);
+- open the **dashboard** with "Панель" (Panel);
+- **quit** with "Выйти" (Quit). **Quitting turns the VPN off.**
+
+Opening the app turns the VPN on. If you open the app again while it already
+runs, the menu pops up.
+
+### The dashboard
+
+Click **"Панель"** (Panel) to open the big window.
+
+<p align="center">
+  <img src="docs/images/dash-overview-light.png" width="760" alt="Dashboard: overview">
+</p>
+
+| Tab | What you find there |
+|---|---|
+| **Обзор** (Overview) | status, your public IP, speed, latency chart |
+| **Серверы** (Servers) | your servers: add, edit, delete, choose the default one ⭐ |
+| **Соединения** (Connections) | each SSH connection and its delay; which apps use the internet now |
+| **Скорость** (Speed) | run a speed test and see old results |
+| **Стабильность** (Stability) | uptime and a list of breaks (when, how long, why) for 1 hour, 24 hours or 7 days |
+| **Защита** (Protection) | kill switch, DNS and a **leak test** |
+| **Настройки** (Settings) | number of SSH connections, local network, start at login, uninstall |
+| **Лог** (Log) | a technical log, useful when something goes wrong |
+
+### Many servers
+
+You can add as many servers as you like (up to 20).
+
+- The server with the ⭐ **star** is the **default**. "Включить" (Turn on) uses it.
+- To use another server **right now**, click "Подключиться" (Connect) next to
+  it, or choose it with "Сменить" (Change) in the bear menu. The VPN switches
+  without turning off.
+
+<p align="center">
+  <img src="docs/images/dash-servers-light.png" width="760" alt="Dashboard: servers">
+</p>
+
+### Speed and stability
+
+<p align="center">
+  <img src="docs/images/dash-stability-light.png" width="760" alt="Dashboard: stability">
+</p>
+
+### Leak test
+
+Open **Защита** (Protection) and click **"Проверить утечки"** (Check for leaks).
+Six different websites tell you which IP they see. All of them must show
+**your server**. Sometimes a website shows the server's **IPv6** address. That
+is fine and is not a leak.
+
+<p align="center">
+  <img src="docs/images/dash-protection-light.png" width="760" alt="Dashboard: protection">
+</p>
+
+---
+
+## Help! I have no internet
+
+This can happen when the VPN is on but the server does not answer. The kill
+switch blocks the internet on purpose, so your real IP never leaks.
+
+1. **Easy way:** click the bear, then **"Выключить"** (Turn off).
+2. **If the app does not work:** the menu shows a red button,
+   **"Аварийно выключить VPN"** (Emergency VPN off). Click it.
+3. **If nothing works:** open Terminal and run:
+   ```bash
+   sudo rbear-off
+   ```
+   This always works. It turns everything off and gives you the normal
+   internet back.
+
+<p align="center">
+  <img src="docs/images/popover-emergency-light.png" width="300" alt="Emergency off button">
+</p>
+
+**Hotel or airport Wi-Fi with a login page?** Turn the VPN off, log in to the
+Wi-Fi, then turn the VPN on again.
+
+---
+
+## Update
+
+```bash
+cd rbear
+git pull
+make install
+```
+
+After an update, the bear menu says **"RBear обновился"** (RBear was updated).
+Click **"Обновить службу VPN"** (Update the VPN service) and enter your Mac
+password. The VPN stays on during the update.
+
+## Uninstall
+
+Go to **Настройки** (Settings) and click **"Удалить rbear"** (Delete rbear),
+or run `sudo rbear-off --uninstall` in Terminal. Then delete
+`/Applications/RBear.app`.
+
+---
+
+## Good to know
+
+- **Only TCP goes through SSH.** Zoom and Meet still work well, because they
+  switch to TCP automatically. Other UDP traffic (for example online games) is
+  blocked while the VPN is on.
+- **IPv6 is blocked** while the VPN is on. Apps use IPv4 instead.
+- **When the Mac starts,** there are a few seconds before rbear starts. During
+  this time the protection is not active yet.
+- **Your servers and keys stay on your Mac.** The app never sends them anywhere.
+
+---
+
+## For developers
+
+<details>
+<summary>How it works inside</summary>
 
 ```
 RBear.app (menu bar, runs as you)  ⇄  /var/run/rbear.sock (root:admin 0660)  ⇄  rbeard (root, launchd)
-                                                                                   ├─ mihomo: TUN + SSH pool (API on a root-only Unix socket)
+                                                                                   ├─ mihomo: TUN + pool of SSH connections
                                                                                    ├─ pf kill switch (anchor com.apple/rbear)
                                                                                    ├─ system DNS → tunnel
                                                                                    └─ watchdog + stats (/var/db/rbear/history)
 ```
 
-- **Helper daemon (`rbeard`).** It always runs (launchd, KeepAlive) and owns
-  everything that needs root. It remembers whether the VPN should be on, so a
-  reboot or a helper restart keeps the VPN on, fail-closed. The app never
-  runs as root.
-- **Tunnel.** mihomo runs a TUN device and sends every TCP connection over a
-  pool of parallel SSH connections (default 6, round-robin).
-  - Zoom and Google Meet get dedicated connections (default 2).
-  - UDP is refused instantly, so calls and QUIC switch to TCP at once.
-- **Kill switch.** Only these may leave the Mac: the tunnel, SSH to the
-  server, DHCP and, optionally, the LAN.
-  - The daemon re-applies the kill switch if anything removes it.
-  - It restarts mihomo after waking from sleep, and whenever no SSH connection
-    has been healthy for 30 s.
-- **Fail-closed.** While the VPN is on but the server is unreachable, the
-  internet is blocked and the icon turns red. Turn the VPN off in the menu, or
-  run `sudo rbear-off`.
-  - The icon is never green unless the kill switch is verifiably active.
-  - Turning the VPN on from the app never blocks the internet if the tunnel
-    can't even be built (for example, mihomo is missing).
-- **DNS.** Every network service, including ones added later, uses the tunnel.
-  Port 53 is blocked everywhere else.
-- **Keys.** The tunnel uses its own root-only key. The server restricts it to
-  `restrict,port-forwarding,command="/bin/false"`, so it cannot open a shell.
-  The server's host keys are pinned.
-- **Stats.** A sample every 10 s, kept for 7 days. Outages, with their cause,
-  are kept for 30 days.
+- **`rbeard`** is a root launchd daemon (KeepAlive). It remembers whether the
+  VPN should be on, so a reboot keeps the VPN on and fail-closed.
+  - It re-applies the kill switch if something removes it.
+  - It reconnects after sleep, and restarts mihomo when no SSH connection has
+    been healthy for 30 s.
+- **mihomo** runs a TUN device and sends every TCP connection over a pool of
+  SSH connections (default 6, round-robin). Zoom and Meet use 2 extra
+  connections. UDP is rejected at once, so QUIC and WebRTC fall back to TCP.
+  The mihomo API listens only on a root-only Unix socket.
+- **The kill switch** lets out only the tunnel, SSH to your servers, DHCP and
+  (optionally) the LAN. The icon is green only when the kill switch is really
+  active.
+- **Keys.** One root-only tunnel key is installed on each server as
+  `restrict,port-forwarding,command="/bin/false"`. Host keys are pinned per
+  server.
+- **`rbear-off`** is a standalone emergency script. It needs no app and no
+  daemon.
 
-## Layout
-
-| Path | |
+| Path | What it is |
 |---|---|
 | `Sources/RBearCore` | shared models, paths, and the app ⇄ daemon protocol |
-| `Sources/rbeard` | daemon: `Controller` (state machine, watchdog, stats), `KillSwitch`, `DNS`, `Mihomo`, `Probes`, `Store`, `Server` |
-| `Sources/RBear` | SwiftUI menu bar app and dashboard |
-| `Resources/install.sh` | helper installer/upgrader (run by the app via the admin prompt) |
-| `rbear-off` | standalone emergency switch, also used for uninstall |
-| `scripts/` | `build-app.sh`, `make-icon.swift` |
+| `Sources/rbeard` | the daemon: `Controller`, `KillSwitch`, `DNS`, `Mihomo`, `Probes`, `Store`, `Server` |
+| `Sources/RBear` | the SwiftUI app: menu bar popover and dashboard |
+| `Resources/install.sh` | installs or updates the daemon, with rollback |
+| `rbear-off` | emergency off and uninstall |
+| `scripts/` | `build-app.sh`, `check-deps.sh`, `make-icon.swift` |
 
-Logs:
-- Events: `/var/log/rbear.log` (the "Лог" tab).
-- Crashes: `/var/log/rbear.stderr.log`.
-- The speed-test history is kept per user, in the app's preferences.
+`make app` builds without installing. `make test` runs the tests.
+Logs are in `/var/log/rbear.log`, and crashes go to `/var/log/rbear.stderr.log`.
 
-## Limits
-
-- **TCP only.** SSH carries only TCP, so calls use the TCP mode of Zoom and
-  Meet, which copes with packet loss worse than UDP. Other UDP, including NTP,
-  is blocked while the VPN is on.
-- **No IPv6.** IPv6 internet is blocked while the VPN is on.
-- **Boot window.** pf rules don't survive a reboot. At boot the helper restores
-  them when it starts, and anything that connects before then goes out
-  directly.
-- **Captive portals.** To log in to a hotel Wi-Fi page, turn the VPN off, log
-  in, then turn it back on.
+</details>
