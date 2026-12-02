@@ -24,10 +24,10 @@ enum DebugRender {
         }
         var off = mock(); off.phase = .off; off.desiredOn = false; off.connectedSince = nil
         off.tunnelLatencyMs = nil; off.downloadBytesPerSec = 0; off.uploadBytesPerSec = 0; off.publicIP = "198.51.100.7"
-        var connecting = mock(); connecting.phase = .connecting; connecting.message = "Поднимаю SSH-соединения (3 из 6)…"
+        var connecting = mock(); connecting.phase = .connecting; connecting.message = "Opening SSH connections (3 of 6)…"
         connecting.connectedSince = nil
-        var degraded = mock(); degraded.phase = .degraded; degraded.message = "1 из 6 SSH-соединений не отвечает"
-        var err = mock(); err.phase = .error; err.message = "Сервер не отвечает уже 40 с"; err.tunnelLatencyMs = nil
+        var degraded = mock(); degraded.phase = .degraded; degraded.message = "1 of 6 SSH connections isn't responding"
+        var err = mock(); err.phase = .error; err.message = "No reply from server for 40 s"; err.tunnelLatencyMs = nil
         err.downloadBytesPerSec = 0; err.uploadBytesPerSec = 0
         var notSetUp = mock(servers: 0); notSetUp.phase = .notSetUp; notSetUp.setupDone = false; notSetUp.desiredOn = false
         notSetUp.connectedSince = nil; notSetUp.publicIP = "198.51.100.7"
@@ -43,7 +43,7 @@ enum DebugRender {
         popover("nopermission", nil, .noPermission)
         popover("outdated", nil, .outdated("0.9"))
         popover("unknown", nil, .unknown)
-        popover("errmsg", mock(), .ok, error: "Служба VPN не ответила вовремя.")
+        popover("errmsg", mock(), .ok, error: "The VPN service didn't respond in time.")
         model.errorMessage = nil
 
         // Dashboard, every tab.
@@ -138,8 +138,8 @@ enum DebugRender {
 
     /// Example servers (documentation address ranges only).
     static let mockServers: [ServerProfile] = [
-        ServerProfile(id: "srv-london", name: "Лондон", ip: "203.0.113.10", port: 22, user: "root"),
-        ServerProfile(id: "srv-frankfurt", name: "Франкфурт", ip: "198.51.100.24", port: 2222, user: "bear"),
+        ServerProfile(id: "srv-london", name: "London", ip: "203.0.113.10", port: 22, user: "root"),
+        ServerProfile(id: "srv-frankfurt", name: "Frankfurt", ip: "198.51.100.24", port: 2222, user: "bear"),
         ServerProfile(id: "srv-cabin", name: "", ip: "192.0.2.55", port: 22, user: "admin"),
     ]
 
@@ -178,7 +178,7 @@ enum DebugRender {
         s.activeServerID = n >= 3 ? mockServers[1].id : s.settings.servers.first?.id
         s.desiredOn = true
         s.phase = .connected
-        s.message = "Туннель работает"
+        s.message = "Tunnel is up"
         s.phaseSince = Date().addingTimeInterval(-8040)
         s.connectedSince = Date().addingTimeInterval(-8040)
         s.setupDone = n > 0
@@ -254,14 +254,14 @@ enum DebugRender {
                                   down: on ? Double(200_000 + (i * 7919) % 2_000_000) : 0, healthy: on ? 6 : 0))
         }
         let outages = [Outage(start: now.addingTimeInterval(-310 * 120), end: now.addingTimeInterval(-300 * 120),
-                              reason: "Сервер не отвечает")]
+                              reason: "Server not responding")]
         return HistoryReply(samples: samples, outages: outages, uptimeFraction: 0.987)
     }
 
     /// `size == nil`: the view's natural (fitting) size.
     private static func snap<V: View>(_ view0: V, _ model: AppModel, _ size0: CGSize?, _ dir: URL, _ name: String) {
         let view = view0
-            .environment(\.locale, Fmt.ru)
+            .environment(\.locale, Fmt.locale)
             .environment(\.mascotActive, false)
             .environmentObject(model)
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {

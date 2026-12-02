@@ -11,21 +11,21 @@ struct OverviewTab: View {
                 hero
                 if let s = model.status, model.helper == .ok {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
-                        StatTile(title: "Публичный IP", value: s.publicIP ?? "—", symbol: "globe", tint: BP.teal,
-                                 footnote: "так вас видят сайты")
-                        StatTile(title: "Сервер", value: model.activeServer?.displayName ?? "—",
+                        StatTile(title: "Public IP", value: s.publicIP ?? "—", symbol: "globe", tint: BP.teal,
+                                 footnote: "what websites see")
+                        StatTile(title: "Server", value: model.activeServer?.displayName ?? "—",
                                  symbol: "server.rack", tint: BP.lavender,
-                                 footnote: model.activeServer?.endpoint ?? "не выбран")
-                        StatTile(title: "Задержка", value: Fmt.ms(s.tunnelLatencyMs), symbol: "timer", tint: BP.honey,
-                                 footnote: "пинг сервера: \(Fmt.ms(s.serverPingMs))")
-                        StatTile(title: "Загрузка", value: Fmt.rate(s.downloadBytesPerSec), symbol: "arrow.down", tint: BP.sky,
-                                 footnote: "с момента включения: \(Fmt.bytes(s.sessionDownload))")
-                        StatTile(title: "Отдача", value: Fmt.rate(s.uploadBytesPerSec), symbol: "arrow.up", tint: BP.peach,
-                                 footnote: "с момента включения: \(Fmt.bytes(s.sessionUpload))")
-                        StatTile(title: "SSH-соединения", value: proxySummary(s), symbol: "point.3.connected.trianglepath.dotted",
-                                 tint: BP.forest, footnote: "открытых соединений: \(s.openConnections)")
+                                 footnote: model.activeServer?.endpoint ?? "none selected")
+                        StatTile(title: "Latency", value: Fmt.ms(s.tunnelLatencyMs), symbol: "timer", tint: BP.honey,
+                                 footnote: "server ping: \(Fmt.ms(s.serverPingMs))")
+                        StatTile(title: "Download", value: Fmt.rate(s.downloadBytesPerSec), symbol: "arrow.down", tint: BP.sky,
+                                 footnote: "this session: \(Fmt.bytes(s.sessionDownload))")
+                        StatTile(title: "Upload", value: Fmt.rate(s.uploadBytesPerSec), symbol: "arrow.up", tint: BP.peach,
+                                 footnote: "this session: \(Fmt.bytes(s.sessionUpload))")
+                        StatTile(title: "SSH connections", value: proxySummary(s), symbol: "point.3.connected.trianglepath.dotted",
+                                 tint: BP.forest, footnote: "open connections: \(s.openConnections)")
                     }
-                    Card("Задержка за последний час", symbol: "chart.xyaxis.line", tint: BP.honey) {
+                    Card("Latency over the last hour", symbol: "chart.xyaxis.line", tint: BP.honey) {
                         LatencyChart(points: points).frame(height: 230)
                     }
                 }
@@ -43,7 +43,7 @@ struct OverviewTab: View {
     private func proxySummary(_ s: DaemonStatus) -> String {
         let bulk = s.proxies.filter { $0.group == .bulk }
         guard !bulk.isEmpty else { return "—" }
-        return "\(bulk.filter { $0.state == .up }.count) из \(bulk.count)"
+        return "\(bulk.filter { $0.state == .up }.count) of \(bulk.count)"
     }
 
     private func loadHistory() async {
@@ -74,27 +74,27 @@ struct OverviewTab: View {
                     if let since = s.connectedSince, s.phase == .connected || s.phase == .degraded {
                         HStack(spacing: 6) {
                             Image(systemName: "clock").foregroundStyle(BP.ink3)
-                            Text("В сети").foregroundStyle(BP.ink2)
+                            Text("Online for").foregroundStyle(BP.ink2)
                             LiveDuration(since: since).fontWeight(.medium).foregroundStyle(BP.ink)
-                            Text("· с \(Fmt.time(since))").foregroundStyle(BP.ink2)
+                            Text("· since \(Fmt.time(since))").foregroundStyle(BP.ink2)
                         }
                         .font(.r(13))
                     } else {
                         HStack(spacing: 6) {
                             Image(systemName: "clock").foregroundStyle(BP.ink3)
-                            Text("Состояние держится").foregroundStyle(BP.ink2)
+                            Text("In this state for").foregroundStyle(BP.ink2)
                             LiveDuration(since: s.phaseSince).foregroundStyle(BP.ink)
                         }
                         .font(.r(13))
                     }
                 } else if model.helper.needsAttention {
-                    Text("Чтобы медведь заработал, установите службу VPN — это один раз и с паролем от Mac.")
+                    Text("To wake the bear up, install the VPN service — it's a one-time step with your Mac password.")
                         .font(.r(15)).foregroundStyle(BP.ink2)
                 }
                 if model.helper == .ok {
                     Group {
                         if model.needsSetup {
-                            Button(model.hasServers ? "Настроить сервер…" : "Добавить сервер…") { model.beginSetup() }
+                            Button(model.hasServers ? "Set up server…" : "Add server…") { model.beginSetup() }
                             .buttonStyle(PillButtonStyle(kind: .honey, height: 44))
                         } else {
                             Button {
@@ -106,7 +106,7 @@ struct OverviewTab: View {
                                     } else {
                                         Image(systemName: "power").font(.system(size: 14, weight: .semibold))
                                     }
-                                    Text(model.isOn ? "Выключить VPN" : "Включить VPN")
+                                    Text(model.isOn ? "Turn off VPN" : "Turn on VPN")
                                 }
                                 .frame(minWidth: 150)
                             }

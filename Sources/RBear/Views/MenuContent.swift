@@ -85,29 +85,29 @@ struct MenuContent: View {
 
     @ViewBuilder private var subtitle: some View {
         if model.quitting {
-            Text("Выключаю VPN и выхожу…")
+            Text("Turning off VPN and quitting…")
         } else {
             switch model.helper {
-            case .unknown: Text("Запускаюсь…")
+            case .unknown: Text("Starting…")
             case .ok:
                 if model.needsSetup {
-                    Text("Укажите сервер — и в путь")
+                    Text("Add a server and off we go")
                 } else if let s = model.status {
                     switch s.phase {
                     case .connected:
                         HStack(spacing: 0) {
-                            Text("Защищён · ")
+                            Text("Protected · ")
                             LiveDuration(since: s.connectedSince)
                         }
-                    case .degraded: Text(nonEmpty(s.message) ?? "Часть соединений барахлит")
-                    case .connecting: Text(nonEmpty(s.message) ?? "Ищу дорогу к серверу…")
-                    case .error: Text(nonEmpty(s.message) ?? "Интернет заблокирован, утечек нет")
-                    case .off: Text("Медведь спит · интернет напрямую")
-                    case .notSetUp: Text("Укажите сервер — и в путь")
+                    case .degraded: Text(nonEmpty(s.message) ?? "Some connections are acting up")
+                    case .connecting: Text(nonEmpty(s.message) ?? "Finding the way to the server…")
+                    case .error: Text(nonEmpty(s.message) ?? "Internet blocked, nothing leaks")
+                    case .off: Text("Bear is asleep · direct internet")
+                    case .notSetUp: Text("Add a server and off we go")
                     }
                 }
-            case .noPermission: Text("Нужна учётная запись администратора")
-            default: Text("Нужна служба VPN — см. ниже")
+            case .noPermission: Text("Needs an administrator account")
+            default: Text("Details below")
             }
         }
     }
@@ -129,21 +129,21 @@ struct MenuContent: View {
                 } else {
                     Image(systemName: "power").font(.system(size: 14, weight: .semibold))
                 }
-                Text(model.isOn ? "Выключить" : "Включить")
+                Text(model.isOn ? "Turn off" : "Turn on")
             }
         }
         .buttonStyle(PillButtonStyle(kind: model.isOn ? .calm : .honey, height: 46, fullWidth: true))
         .disabled(!model.canToggleVPN)
-        .help(model.isOn ? "Выключить VPN" : "Включить VPN")
+        .help(model.isOn ? "Turn off VPN" : "Turn on VPN")
     }
 
     // MARK: Stats
 
     private func statChips(_ s: DaemonStatus) -> some View {
         HStack(spacing: 8) {
-            chip("пинг", symbol: "timer", tint: BP.honey, Fmt.ms(s.tunnelLatencyMs))
-            chip("загрузка", symbol: "arrow.down", tint: BP.sky, Fmt.rate(s.downloadBytesPerSec))
-            chip("отдача", symbol: "arrow.up", tint: BP.peach, Fmt.rate(s.uploadBytesPerSec))
+            chip("ping", symbol: "timer", tint: BP.honey, Fmt.ms(s.tunnelLatencyMs))
+            chip("download", symbol: "arrow.down", tint: BP.sky, Fmt.rate(s.downloadBytesPerSec))
+            chip("upload", symbol: "arrow.up", tint: BP.peach, Fmt.rate(s.uploadBytesPerSec))
         }
     }
 
@@ -178,7 +178,7 @@ struct MenuContent: View {
                 IconBadge(symbol: "server.rack", tint: on ? BP.forest : BP.lavender, size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(on ? "через" : "сервер").foregroundStyle(BP.ink2)
+                        Text(on ? "via" : "server").foregroundStyle(BP.ink2)
                         Text(sv?.displayName ?? "—").fontWeight(.semibold).foregroundStyle(BP.ink)
                     }
                     .font(.r(14))
@@ -193,7 +193,7 @@ struct MenuContent: View {
                 if model.servers.count > 1 { ServerPicker() }
             }
             Rectangle().fill(BP.line).frame(height: 1)
-            infoRow("globe", "Публичный IP", s.publicIP ?? "—")
+            infoRow("globe", "Public IP", s.publicIP ?? "—")
         }
         .padding(.horizontal, 12).padding(.vertical, 11)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(BP.well.opacity(0.7)))
@@ -214,11 +214,11 @@ struct MenuContent: View {
     private var setupCard: some View {
         let def = model.status?.settings.defaultServer
         return BannerCard(tint: BP.honey, ink: BP.honeyInk, symbol: def == nil ? "plus" : "server.rack",
-                          title: def.map { "Сервер «\($0.displayName)» не настроен" } ?? "Добавим первый сервер",
-                          text: def == nil ? "Нужен Linux-сервер с доступом по SSH — rbear сам установит на него ключ туннеля."
-                                           : "Ключ туннеля ещё не установлен на сервер. Настройка займёт полминуты.",
+                          title: def.map { "Server “\($0.displayName)” isn't set up" } ?? "Let's add your first server",
+                          text: def == nil ? "You'll need a Linux server you can reach over SSH — rbear installs the tunnel key on it for you."
+                                           : "The tunnel key isn't on the server yet. Setup takes about half a minute.",
                           compact: true) {
-            Button(def == nil ? "Добавить сервер…" : "Настроить сервер…") { model.beginSetup() }
+            Button(def == nil ? "Add server…" : "Set up server…") { model.beginSetup() }
                 .buttonStyle(PillButtonStyle(kind: .honey, height: 36, fullWidth: true))
         }
     }
@@ -227,11 +227,11 @@ struct MenuContent: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            FooterButton(title: "Панель", symbol: "square.grid.2x2", subtitle: "статистика") {
+            FooterButton(title: "Dashboard", symbol: "square.grid.2x2", subtitle: "stats") {
                 Dashboard.open()
             }
-            FooterButton(title: model.quitting ? "Выключаю VPN…" : "Выйти", symbol: "power",
-                         subtitle: model.isOn ? "выключит VPN" : "до встречи") {
+            FooterButton(title: model.quitting ? "Turning off VPN…" : "Quit", symbol: "power",
+                         subtitle: model.isOn ? "turns VPN off" : "see you") {
                 NSApp.terminate(nil)
             }
             .disabled(model.quitting)
@@ -284,7 +284,7 @@ struct ServerPicker: View {
 
     var body: some View {
         Menu {
-            Picker("Сервер", selection: Binding(
+            Picker("Server", selection: Binding(
                 get: { model.isOn ? model.status?.activeServerID ?? "" : "" },
                 set: { id in if !model.isInUse(id) { model.connect(to: id) } })) {
                 ForEach(model.serversDefaultFirst) { sv in
@@ -295,10 +295,10 @@ struct ServerPicker: View {
             .pickerStyle(.inline)
             .labelsHidden()
             Divider()
-            Button("Управлять серверами…") { Dashboard.open(tab: .servers) }
+            Button("Manage servers…") { Dashboard.open(tab: .servers) }
         } label: {
             HStack(spacing: 4) {
-                Text("Сменить")
+                Text("Switch")
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold))
             }
             .font(.r(12, .medium))
@@ -312,13 +312,13 @@ struct ServerPicker: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(model.vpnActionInFlight || model.quitting)
-        .help(model.isOn ? "Переключить сервер на ходу" : "Включить VPN через другой сервер")
+        .help(model.isOn ? "Switch server on the fly" : "Turn on VPN via another server")
     }
 
     private func title(_ sv: ServerProfile) -> String {
         var t = sv.displayName
-        if model.isDefault(sv.id) { t += " · по умолчанию" }
-        if !model.isSetUp(sv.id) { t += " · нужна настройка" }
+        if model.isDefault(sv.id) { t += " · default" }
+        if !model.isSetUp(sv.id) { t += " · needs setup" }
         return t
     }
 }

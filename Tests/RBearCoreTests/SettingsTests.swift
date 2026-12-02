@@ -71,7 +71,7 @@ final class ServerProfileTests: XCTestCase {
         var s = Settings()
         XCTAssertNil(s.validationError(), "empty list is valid")
         XCTAssertNil(s.defaultServer)
-        let a = ServerProfile(name: "Лондон", ip: "203.0.113.10")
+        let a = ServerProfile(name: "London", ip: "203.0.113.10")
         let b = ServerProfile(name: "", ip: "198.51.100.7", port: 2200, user: "u")
         s.servers = [a, b]
         XCTAssertEqual(s.defaultServer?.id, a.id, "falls back to the first server")

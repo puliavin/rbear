@@ -46,10 +46,10 @@ public enum IPCError: Error, LocalizedError {
     case remote(String)              // the helper reported an error
     public var errorDescription: String? {
         switch self {
-        case .daemonUnavailable(let s): return "Служба VPN не запущена (\(s))"
-        case .noPermission: return "Нет прав на управление VPN: нужна учётная запись администратора"
-        case .timeout: return "Служба VPN не ответила вовремя"
-        case .badReply: return "Непонятный ответ службы VPN"
+        case .daemonUnavailable(let s): return "The VPN service is not running (\(s))"
+        case .noPermission: return "No permission to control the VPN: an administrator account is required"
+        case .timeout: return "The VPN service did not answer in time"
+        case .badReply: return "Unexpected reply from the VPN service"
         case .remote(let s): return s
         }
     }
@@ -107,9 +107,9 @@ public enum DaemonClient {
             out.append(buf, count: n)
             if out.last == 0x0A { break }
         }
-        guard out.last == 0x0A else { throw out.isEmpty ? IPCError.daemonUnavailable("соединение закрыто") : IPCError.badReply }
+        guard out.last == 0x0A else { throw out.isEmpty ? IPCError.daemonUnavailable("connection closed") : IPCError.badReply }
         guard let reply = try? JSON.decoder.decode(Reply.self, from: out) else { throw IPCError.badReply }
-        if !reply.ok { throw IPCError.remote(reply.error ?? "Неизвестная ошибка") }
+        if !reply.ok { throw IPCError.remote(reply.error ?? "Unknown error") }
         return reply
     }
 }

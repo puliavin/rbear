@@ -21,8 +21,8 @@ struct SpeedTab: View {
                     HStack(spacing: 18) {
                         IconBadge(symbol: "hare.fill", tint: BP.sky, size: 52)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Скорость через туннель").font(.r(18, .semibold))
-                            Text("Замер загрузки и отдачи через VPN. Занимает около 20–30 секунд.")
+                            Text("Speed through the tunnel").font(.r(18, .semibold))
+                            Text("Measures download and upload through the VPN. Takes about half a minute.")
                                 .foregroundStyle(BP.ink2).font(.r(13))
                         }
                         Spacer()
@@ -31,7 +31,7 @@ struct SpeedTab: View {
                         } label: {
                             HStack(spacing: 8) {
                                 if running { Spinner(tint: BP.onHoney) }
-                                Text(running ? "Идёт замер…" : "Замерить скорость")
+                                Text(running ? "Measuring…" : "Test speed")
                             }
                             .frame(minWidth: 160)
                         }
@@ -41,59 +41,59 @@ struct SpeedTab: View {
                     if running {
                         ProgressView().progressViewStyle(.linear).tint(BP.honey)
                     } else if model.helper == .ok, !model.isConnected {
-                        Text("Включите VPN, чтобы замерить скорость.").font(.r(13)).foregroundStyle(BP.ink2)
+                        Text("Turn on the VPN to test the speed.").font(.r(13)).foregroundStyle(BP.ink2)
                     }
                 }
 
                 // Every daemon result is recorded into speedHistory (unless cleared).
                 if let r = model.speedHistory.last {
                     if let e = r.error {
-                        ErrorBanner(text: "Замер не удался: \(e)")
+                        ErrorBanner(text: "Speed test failed: \(e)")
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
-                        StatTile(title: "Загрузка", value: Fmt.mbps(r.downloadMbps), symbol: "arrow.down", tint: BP.sky,
+                        StatTile(title: "Download", value: Fmt.mbps(r.downloadMbps), symbol: "arrow.down", tint: BP.sky,
                                  footnote: Fmt.dateTime(r.date))
-                        StatTile(title: "Отдача", value: Fmt.mbps(r.uploadMbps), symbol: "arrow.up", tint: BP.peach,
+                        StatTile(title: "Upload", value: Fmt.mbps(r.uploadMbps), symbol: "arrow.up", tint: BP.peach,
                                  footnote: Fmt.dateTime(r.date))
-                        StatTile(title: "Задержка", value: Fmt.ms(r.latencyMs), symbol: "timer", tint: BP.honey,
+                        StatTile(title: "Latency", value: Fmt.ms(r.latencyMs), symbol: "timer", tint: BP.honey,
                                  footnote: Fmt.dateTime(r.date))
                     }
                 }
 
-                Card("История замеров", symbol: "clock.arrow.circlepath", tint: BP.lavender,
+                Card("Test history", symbol: "clock.arrow.circlepath", tint: BP.lavender,
                      trailing: model.speedHistory.isEmpty ? nil : AnyView(
-                        Button("Очистить") { model.clearSpeedHistory() }.buttonStyle(SoftButtonStyle(tint: BP.berryInk)))) {
+                        Button("Clear") { model.clearSpeedHistory() }.buttonStyle(SoftButtonStyle(tint: BP.berryInk)))) {
                     let ok = model.speedHistory.filter { $0.error == nil }
                     if ok.isEmpty {
-                        EmptyHint(symbol: "chart.bar.xaxis", text: "Замеров пока не было")
+                        EmptyHint(symbol: "chart.bar.xaxis", text: "No tests yet")
                     } else {
                         HStack(spacing: 16) {
-                            LegendDot(color: BP.sky, title: "Загрузка")
-                            LegendDot(color: BP.peach, title: "Отдача")
+                            LegendDot(color: BP.sky, title: "Download")
+                            LegendDot(color: BP.peach, title: "Upload")
                         }
                         Chart {
                             ForEach(ok, id: \.date) { r in
                                 if let d = r.downloadMbps {
-                                    LineMark(x: .value("Дата", r.date), y: .value("Мбит/с", d), series: .value("Серия", "Загрузка"))
+                                    LineMark(x: .value("Date", r.date), y: .value("Mbit/s", d), series: .value("Series", "Download"))
                                         .foregroundStyle(BP.sky)
                                         .lineStyle(StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
                                         .interpolationMethod(.monotone)
-                                    PointMark(x: .value("Дата", r.date), y: .value("Мбит/с", d))
+                                    PointMark(x: .value("Date", r.date), y: .value("Mbit/s", d))
                                         .foregroundStyle(BP.sky)
                                         .symbolSize(40)
                                 }
                                 if let u = r.uploadMbps {
-                                    LineMark(x: .value("Дата", r.date), y: .value("Мбит/с", u), series: .value("Серия", "Отдача"))
+                                    LineMark(x: .value("Date", r.date), y: .value("Mbit/s", u), series: .value("Series", "Upload"))
                                         .foregroundStyle(BP.peach)
                                         .lineStyle(StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
                                         .interpolationMethod(.monotone)
-                                    PointMark(x: .value("Дата", r.date), y: .value("Мбит/с", u))
+                                    PointMark(x: .value("Date", r.date), y: .value("Mbit/s", u))
                                         .foregroundStyle(BP.peach)
                                         .symbolSize(40)
                                 }
                             }
                         }
-                        .bearChartAxes(unit: "Мбит/с", times: ok.map(\.date))
+                        .bearChartAxes(unit: "Mbit/s", times: ok.map(\.date))
                         .frame(height: 200)
 
                         VStack(spacing: 2) {

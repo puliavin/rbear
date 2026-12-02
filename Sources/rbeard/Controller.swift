@@ -16,7 +16,7 @@ final class Controller {
     private var activeID: String?          // server in use while on (persisted)
     /// The server the tunnel uses: the active one while on, else the default.
     private var active: ServerProfile? { (st.desiredOn ? settings.server(activeID) : nil) ?? settings.defaultServer }
-    private var serverLabel: String { active?.displayName ?? "сервер" }
+    private var serverLabel: String { active?.displayName ?? "the server" }
     private var history: History!
     private let mihomo = Mihomo()
     private var timer: DispatchSourceTimer?
@@ -54,7 +54,7 @@ final class Controller {
             st.desiredOn = Store.desiredOn
             syncSettingsState()
             setPhase(Store.desiredOn ? .connecting : (st.setupDone ? .off : .notSetUp),
-                     Store.desiredOn ? "Запуск службы VPN…" : nil)
+                     Store.desiredOn ? "Starting the VPN service…" : nil)
             publish()
         }
         q.async { [self] in
@@ -104,13 +104,13 @@ final class Controller {
         if let e = settings.validationError() { cleanupIfLeftOn(); setPhase(.notSetUp, e); return e }
         guard let target else {
             cleanupIfLeftOn()
-            let m = "Добавьте сервер в настройках"
+            let m = "Add a server first"
             setPhase(.notSetUp, m)
             return m
         }
         guard Store.setupDone(target) else {
             cleanupIfLeftOn()
-            let m = "Сервер «\(target.displayName)» не настроен — откройте Настройки"
+            let m = "Server “\(target.displayName)” is not set up yet"
             setPhase(.notSetUp, m)
             return m
         }
@@ -148,7 +148,7 @@ final class Controller {
         deadSince = nil
         failStreak = 0
         if let e = mihomo.start() { configError = e; setPhase(.error, e); return }
-        if st.phase != .error || Date() < graceUntil { setPhase(.connecting, "Подключение к \(serverLabel)…") }
+        if st.phase != .error || Date() < graceUntil { setPhase(.connecting, "Connecting to \(serverLabel)…") }
     }
 
     private func turnOff() {
@@ -215,16 +215,16 @@ final class Controller {
 
         if slept > 20 {
             Log.info("Woke from sleep (\(Int(slept)) s asleep) — reconnecting")
-            if wasConnected { disruption = (now, "Сон / пробуждение") }
+            if wasConnected { disruption = (now, "Sleep / wake") }
             st.connectedSince = nil
             graceUntil = now.addingTimeInterval(graceSeconds)
             mihomo.stop()
-            configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Сервер не найден"
+            configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Server not found"
             if configError == nil { startMihomo() }
         } else if !mihomo.running {
-            if wasConnected, disruption == nil { disruption = (now, "mihomo завершился") }
+            if wasConnected, disruption == nil { disruption = (now, "mihomo stopped") }
             let prev = configError
-            configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Сервер не найден"
+            configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Server not found"
             if let e = configError {
                 if e != prev { Log.info("ERROR: cannot start tunnel: \(e)") }
             } else {
@@ -314,11 +314,11 @@ final class Controller {
 
         if !st.killSwitch {
             // Never claim to be connected while traffic could bypass the tunnel.
-            setPhase(.error, "Kill switch не активен\(killSwitchError.map { ": \($0)" } ?? "") — трафик может идти мимо туннеля")
+            setPhase(.error, "Kill switch is not active\(killSwitchError.map { ": \($0)" } ?? "") — traffic could bypass the tunnel")
         } else if up {
             let degraded = healthy < bulk.count || rt.contains { $0.state == .down } || !probeOK
             setPhase(degraded ? .degraded : .connected,
-                     degraded ? "Часть SSH-соединений недоступна (\(healthy) из \(bulk.count))" : nil)
+                     degraded ? "Some SSH connections are down (\(healthy) of \(bulk.count) up)" : nil)
             if st.connectedSince == nil { st.connectedSince = now }
             wasConnected = true
             deadSince = nil
@@ -328,16 +328,16 @@ final class Controller {
         } else {
             if deadSince == nil { deadSince = now }
             if now < graceUntil {
-                setPhase(.connecting, "Подключение к \(serverLabel)…")
+                setPhase(.connecting, "Connecting to \(serverLabel)…")
             } else {
                 st.connectedSince = nil
                 let reason: String
                 if !pool.apiReachable && mihomo.running {
-                    reason = "mihomo не отвечает"
+                    reason = "mihomo is not responding"
                 } else {
-                    reason = healthy == 0 ? "Нет связи с сервером" : "Туннель не пропускает трафик"
+                    reason = healthy == 0 ? "No connection to the server" : "The tunnel does not pass traffic"
                 }
-                setPhase(.error, "\(reason) (\(serverLabel)). Интернет заблокирован kill switch — выключите VPN, чтобы вернуть прямой интернет.")
+                setPhase(.error, "\(reason) (\(serverLabel)). The kill switch is blocking the internet — turn the VPN off to get direct internet back.")
                 if wasConnected {
                     history.beginOutage(disruption?.reason ?? reason, start: disruption?.start ?? deadSince ?? now)
                 }
@@ -430,7 +430,7 @@ final class Controller {
         case .leakCheck:
             return q.sync {
                 guard st.phase == .connected || st.phase == .degraded else {
-                    return .fail("Проверка утечек доступна, только когда VPN подключён")
+                    return .fail("The leak test works only while the VPN is connected")
                 }
                 if !st.leakCheckRunning {
                     st.leakCheckRunning = true; publish()
@@ -444,15 +444,15 @@ final class Controller {
             }
 
         case .saveSettings:
-            guard var s = req.settings else { return .fail("Не переданы настройки") }
+            guard var s = req.settings else { return .fail("Settings are missing") }
             if let e = s.validationError() { return .fail(e) }
             return q.sync {
                 if st.desiredOn, let cur = settings.server(activeID) {
                     guard let still = s.server(cur.id) else {
-                        return .fail("Нельзя удалить сервер, через который сейчас работает VPN — сначала выключите VPN")
+                        return .fail("You cannot delete the server the VPN is using now — turn the VPN off first")
                     }
                     if still.endpoint != cur.endpoint {
-                        return .fail("Нельзя менять адрес сервера, через который сейчас работает VPN — сначала выключите VPN")
+                        return .fail("You cannot change the address of the server the VPN is using now — turn the VPN off first")
                     }
                 }
                 if s.defaultServerID == nil || s.server(s.defaultServerID) == nil { s.defaultServerID = s.servers.first?.id }
@@ -474,30 +474,30 @@ final class Controller {
             }
 
         case .prepareSetup:
-            guard let sv = req.server else { return .fail("Не передан сервер") }
+            guard let sv = req.server else { return .fail("Server is missing") }
             if let e = sv.validationError() { return .fail(e) }
             return q.sync {
                 Store.ensureStateDir()
                 if !fileExists(RB.tunnelKey) {
                     let r = sh("/usr/bin/ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "rbear-tunnel", "-f", RB.tunnelKey])
-                    if !r.ok { return .fail("Не удалось создать ключ туннеля: \(r.err.trimmed)") }
+                    if !r.ok { return .fail("Could not create the tunnel key: \(r.err.trimmed)") }
                 }
                 guard let pub = readFile(RB.tunnelKey + ".pub")?.trimmed, !pub.isEmpty else {
-                    return .fail("Не удалось прочитать ключ туннеля")
+                    return .fail("Could not read the tunnel key")
                 }
                 var r = Reply(); r.publicKey = pub; return r
             }
 
         case .completeSetup:
-            guard let sv = req.server, let keys = req.hostKeys else { return .fail("Не переданы сервер или его ключи") }
+            guard let sv = req.server, let keys = req.hostKeys else { return .fail("Server or its host keys are missing") }
             if let e = sv.validationError() { return .fail(e) }
             let clean = Settings.normalizeHostKeys(keys)
-            guard !clean.isEmpty else { return .fail("Не получены ключи сервера") }
+            guard !clean.isEmpty else { return .fail("No host keys received from the server") }
             let blocked: Reply? = q.sync {
                 if st.desiredOn, let cur = settings.server(activeID), cur.id == sv.id, cur.endpoint != sv.endpoint {
-                    return .fail("Нельзя менять адрес сервера, через который сейчас работает VPN — сначала выключите VPN")
+                    return .fail("You cannot change the address of the server the VPN is using now — turn the VPN off first")
                 }
-                if settings.server(sv.id) == nil && settings.servers.count >= 20 { return .fail("Слишком много серверов") }
+                if settings.server(sv.id) == nil && settings.servers.count >= 20 { return .fail("Too many servers") }
                 return nil
             }
             if let blocked { return blocked }
@@ -507,17 +507,17 @@ final class Controller {
             Store.ensureServerDir(sv.id)
             let tmpKnown = Store.knownHostsFile(sv.id) + ".new"
             guard writeFile(tmpKnown, clean.map { "\(sv.hostSpec) \($0)" }.joined(separator: "\n") + "\n") else {
-                return .fail("Не удалось записать ключи сервера")
+                return .fail("Could not write the server keys")
             }
             if let e = Probes.verifyForwarding(sv, knownHosts: tmpKnown) {
                 try? FileManager.default.removeItem(atPath: tmpKnown)
-                return .fail("Проверка проброса не прошла: \(e)")
+                return .fail("The tunnel test failed: \(e)")
             }
             return q.sync {
                 guard writeFile(Store.hostKeysFile(sv.id), clean.joined(separator: "\n") + "\n"),
                       rename(tmpKnown, Store.knownHostsFile(sv.id)) == 0,
                       writeFile(Store.setupMarker(sv.id), sv.endpoint + "\n") else {
-                    return .fail("Не удалось сохранить ключи сервера")
+                    return .fail("Could not save the server keys")
                 }
                 if let i = settings.servers.firstIndex(where: { $0.id == sv.id }) {
                     settings.servers[i] = sv
@@ -543,7 +543,7 @@ final class Controller {
     /// New settings for the same server while on: reload rules and restart mihomo.
     private func applyWhileOn() {
         killSwitchError = KillSwitch.enable(settings)
-        configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Сервер не найден"
+        configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Server not found"
         if let e = configError { setPhase(.error, e); return }
         wasConnected = false
         graceUntil = Date().addingTimeInterval(graceSeconds)

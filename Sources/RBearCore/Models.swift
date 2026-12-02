@@ -30,18 +30,18 @@ public struct ServerProfile: Codable, Equatable, Hashable, Sendable, Identifiabl
 
     /// nil when valid, otherwise a problem description (Russian, shown in the UI).
     public func validationError() -> String? {
-        if id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) == nil { return "Некорректный идентификатор сервера" }
+        if id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) == nil { return "Invalid server ID" }
         let parts = ip.split(separator: ".", omittingEmptySubsequences: false)
         let ipOK = parts.count == 4 && parts.allSatisfy { p in
             guard let n = Int(p), String(n) == p else { return false }
             return (0...255).contains(n)
         }
-        if !ipOK { return "Адрес сервера должен быть IPv4-адресом" }
-        if !(1...65535).contains(port) { return "SSH-порт должен быть от 1 до 65535" }
+        if !ipOK { return "The server address must be an IPv4 address" }
+        if !(1...65535).contains(port) { return "The SSH port must be between 1 and 65535" }
         if user.isEmpty || user.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) == nil {
-            return "Недопустимое имя SSH-пользователя"
+            return "Invalid SSH user name"
         }
-        if name.count > 60 { return "Слишком длинное название сервера" }
+        if name.count > 60 { return "The server name is too long" }
         return nil
     }
 }
@@ -49,7 +49,7 @@ public struct ServerProfile: Codable, Equatable, Hashable, Sendable, Identifiabl
 /// User-editable settings (stored by the daemon in settings.json).
 public struct Settings: Codable, Equatable, Sendable {
     public var servers: [ServerProfile] = []
-    public var defaultServerID: String?   // used by "Включить"
+    public var defaultServerID: String?   // used by "Turn on"
     public var poolSize: Int = 6          // parallel SSH connections for general traffic
     public var realtimePoolSize: Int = 2  // dedicated to Zoom / Meet (0 = none)
     public var allowLAN: Bool = true
@@ -58,7 +58,7 @@ public struct Settings: Codable, Equatable, Sendable {
 
     public func server(_ id: String?) -> ServerProfile? { servers.first { $0.id == id } }
 
-    /// The server "Включить" uses: the chosen default, else the first one.
+    /// The server "Turn on" uses: the chosen default, else the first one.
     public var defaultServer: ServerProfile? { server(defaultServerID) ?? servers.first }
 
     // Tolerant decoding: a missing key (older/newer settings.json) takes its
@@ -95,14 +95,14 @@ public struct Settings: Codable, Equatable, Sendable {
     /// nil when valid, otherwise a problem description (Russian, shown in the UI).
     /// An empty server list is valid (nothing to connect to yet).
     public func validationError() -> String? {
-        if poolSize < 1 { return "Нужно хотя бы одно SSH-соединение" }
-        if realtimePoolSize < 0 { return "Число соединений для звонков не может быть отрицательным" }
+        if poolSize < 1 { return "At least one SSH connection is needed" }
+        if realtimePoolSize < 0 { return "The number of call connections cannot be negative" }
         // sshd's default MaxStartups (10:30:100) refuses concurrent handshakes above 10
-        if poolSize + realtimePoolSize > 10 { return "Всего SSH-соединений должно быть не больше 10" }
-        if Set(servers.map(\.id)).count != servers.count { return "Повторяющиеся серверы в списке" }
-        if servers.count > 20 { return "Слишком много серверов" }
+        if poolSize + realtimePoolSize > 10 { return "There can be at most 10 SSH connections in total" }
+        if Set(servers.map(\.id)).count != servers.count { return "The server list has duplicates" }
+        if servers.count > 20 { return "Too many servers" }
         for sv in servers { if let e = sv.validationError() { return "\(sv.displayName): \(e)" } }
-        if let d = defaultServerID, server(d) == nil { return "Сервер по умолчанию не найден" }
+        if let d = defaultServerID, server(d) == nil { return "The default server was not found" }
         return nil
     }
 

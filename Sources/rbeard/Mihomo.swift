@@ -129,20 +129,20 @@ final class Mihomo {
     /// Validates prerequisites and writes config.yaml only if the new one
     /// passes `mihomo -t`. Returns nil on success, otherwise a Russian reason.
     func writeConfig(_ s: Settings, server sv: ServerProfile) -> String? {
-        guard let bin = Mihomo.binary() else { return "mihomo не установлен — выполните brew install mihomo" }
+        guard let bin = Mihomo.binary() else { return "mihomo is not installed — run: brew install mihomo" }
         let hostKeys = Settings.normalizeHostKeys((readFile(Store.hostKeysFile(sv.id)) ?? "").lines)
-        guard !hostKeys.isEmpty else { return "Нет ключей сервера — пройдите настройку заново" }
-        guard fileExists(RB.tunnelKey) else { return "Нет ключа туннеля — пройдите настройку заново" }
+        guard !hostKeys.isEmpty else { return "Server host keys are missing — set the server up again" }
+        guard fileExists(RB.tunnelKey) else { return "The tunnel key is missing — set the server up again" }
         let new = RB.mihomoConf + ".new"
-        guard writeFile(new, Mihomo.configYAML(s, server: sv, hostKeys: hostKeys)) else { return "Не удалось записать \(new)" }
+        guard writeFile(new, Mihomo.configYAML(s, server: sv, hostKeys: hostKeys)) else { return "Could not write \(new)" }
         let t = sh(bin, ["-t", "-d", RB.stateDir, "-f", new])
         if !t.ok {
             try? FileManager.default.removeItem(atPath: new)
             let msg = (t.out + t.err).lines.filter { $0.lowercased().contains("error") }.suffix(2).joined(separator: " ")
             Log.info("mihomo -t failed: \(msg)")
-            return "mihomo отклонил конфигурацию (подробности в логе)"
+            return "mihomo rejected the configuration (see the log)"
         }
-        return rename(new, RB.mihomoConf) == 0 ? nil : "Не удалось установить конфигурацию"
+        return rename(new, RB.mihomoConf) == 0 ? nil : "Could not install the configuration"
     }
 
     // MARK: process
@@ -162,7 +162,7 @@ final class Mihomo {
     }
 
     func start() -> String? {
-        guard let bin = Mihomo.binary() else { return "mihomo не установлен — выполните brew install mihomo" }
+        guard let bin = Mihomo.binary() else { return "mihomo is not installed — run: brew install mihomo" }
         stop()
         Mihomo.killStrays()
         unlink(RB.mihomoSocket)
@@ -178,7 +178,7 @@ final class Mihomo {
             if d.isEmpty { h.readabilityHandler = nil; return }
             for l in String(decoding: d, as: UTF8.self).lines { Log.raw("mihomo: \(l)") }
         }
-        do { try p.run() } catch { return "Не удалось запустить mihomo: \(error.localizedDescription)" }
+        do { try p.run() } catch { return "Could not start mihomo: \(error.localizedDescription)" }
         process = p
         Log.info("mihomo started (pid \(p.processIdentifier))")
         return nil

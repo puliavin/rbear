@@ -24,12 +24,12 @@ enum HelperState: Equatable {
 
     var title: String {
         switch self {
-        case .unknown: return "Проверяю службу VPN…"
-        case .ok: return "Служба VPN работает"
-        case .notInstalled: return "Установите службу VPN"
-        case .notRunning: return "Служба VPN не отвечает"
-        case .outdated: return "RBear обновился"
-        case .noPermission: return "Нет прав на управление VPN"
+        case .unknown: return "Checking the VPN service…"
+        case .ok: return "VPN service is running"
+        case .notInstalled: return "Install the VPN service"
+        case .notRunning: return "VPN service isn't responding"
+        case .outdated: return "RBear was updated"
+        case .noPermission: return "No permission to control the VPN"
         }
     }
 
@@ -37,21 +37,21 @@ enum HelperState: Equatable {
         switch self {
         case .unknown, .ok: return ""
         case .notInstalled:
-            return "Служба VPN — фоновая часть RBear: она включает туннель и защиту от утечек. Её нужно установить один раз — macOS попросит пароль от Mac."
+            return "The VPN service is the part of RBear that runs in the background: it turns on the tunnel and leak protection. You only need to install it once — macOS will ask for your Mac password."
         case .notRunning:
-            return "Фоновая часть RBear перестала отвечать. Переустановка обычно помогает — macOS попросит пароль от Mac."
+            return "The background part of RBear stopped responding. Reinstalling usually helps — macOS will ask for your Mac password."
         case .outdated:
-            return "Осталось обновить службу VPN до новой версии (\(RB.version)). Это займёт пару секунд — macOS попросит пароль от Mac. VPN при этом не выключится."
+            return "Update the VPN service to version \(RB.version) to finish — macOS will ask for your Mac password. The VPN stays on."
         case .noPermission:
-            return "Управлять VPN могут только администраторы этого Mac. Войдите под учётной записью администратора."
+            return "Only administrators of this Mac can control the VPN. Log in with an administrator account."
         }
     }
 
     var buttonTitle: String {
         switch self {
-        case .outdated: return "Обновить службу VPN"
-        case .notRunning: return "Переустановить службу VPN"
-        default: return "Установить службу VPN"
+        case .outdated: return "Update VPN service"
+        case .notRunning: return "Reinstall VPN service"
+        default: return "Install VPN service"
         }
     }
 }
@@ -61,14 +61,14 @@ enum DashTab: String, CaseIterable, Identifiable, Hashable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .overview: return "Обзор"
-        case .servers: return "Серверы"
-        case .connections: return "Соединения"
-        case .speed: return "Скорость"
-        case .stability: return "Стабильность"
-        case .protection: return "Защита"
-        case .settings: return "Настройки"
-        case .log: return "Лог"
+        case .overview: return "Overview"
+        case .servers: return "Servers"
+        case .connections: return "Connections"
+        case .speed: return "Speed"
+        case .stability: return "Stability"
+        case .protection: return "Protection"
+        case .settings: return "Settings"
+        case .log: return "Log"
         }
     }
     var symbol: String {
@@ -122,22 +122,22 @@ enum SSHKeyPaths {
 extension Phase {
     var title: String {
         switch self {
-        case .off: return "Выключен"
-        case .connecting: return "Подключение…"
-        case .connected: return "Подключён"
-        case .degraded: return "Подключён, есть сбои"
-        case .error: return "Нет связи — трафик заблокирован"
-        case .notSetUp: return "Не настроен"
+        case .off: return "Off"
+        case .connecting: return "Connecting…"
+        case .connected: return "Connected"
+        case .degraded: return "Connected, with hiccups"
+        case .error: return "Offline — traffic blocked"
+        case .notSetUp: return "Not set up"
         }
     }
     var shortTitle: String {
         switch self {
-        case .off: return "Выкл."
-        case .connecting: return "Подключение"
-        case .connected: return "Вкл."
-        case .degraded: return "Сбои"
-        case .error: return "Ошибка"
-        case .notSetUp: return "Не настроен"
+        case .off: return "Off"
+        case .connecting: return "Connecting"
+        case .connected: return "On"
+        case .degraded: return "Hiccups"
+        case .error: return "Error"
+        case .notSetUp: return "Not set up"
         }
     }
     var color: Color {
@@ -304,7 +304,7 @@ final class AppModel: ObservableObject {
     var stateTitle: String {
         switch helper {
         case .ok: return status?.phase.title ?? "—"
-        case .unknown: return "Запускаюсь…"
+        case .unknown: return "Starting…"
         default: return helper.title
         }
     }
@@ -473,12 +473,12 @@ final class AppModel: ObservableObject {
                 }
                 // No auto-connect here: a pending launch connect (if any) fires from apply().
                 if helper != .ok && !Task.isCancelled {
-                    show(error: "Служба VPN установлена, но не отвечает. Попробуйте ещё раз или посмотрите журнал \(RB.logFile).")
+                    show(error: "The VPN service is installed but isn't responding. Try again or check the log at \(RB.logFile).")
                 }
             } catch Helper.Failure.cancelled {
                 // user dismissed the password prompt
             } catch {
-                show(error: "Не удалось установить службу VPN: \(error.localizedDescription)")
+                show(error: "Couldn't install the VPN service: \(error.localizedDescription)")
             }
         }
     }
@@ -496,11 +496,11 @@ final class AppModel: ObservableObject {
                 tunnelDNSStuck = await NetCheck.tunnelDNSInUse()
                 await refresh()
                 if tunnelDNSStuck {
-                    show(error: "rbear-off выполнен, но DNS всё ещё указывает на туннель. Проверьте DNS в Системных настройках → Сеть.")
+                    show(error: "rbear-off finished, but DNS still points to the tunnel. Check DNS in System Settings → Network.")
                 }
             } catch Helper.Failure.cancelled {
             } catch {
-                show(error: "Не удалось выключить VPN: \(error.localizedDescription)")
+                show(error: "Couldn't turn off the VPN: \(error.localizedDescription)")
             }
         }
     }

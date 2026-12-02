@@ -6,8 +6,10 @@ enum HistoryRange: Double, CaseIterable, Identifiable {
     case hour = 3600, day = 86_400, week = 604_800
     var id: Double { rawValue }
     var title: String {
-        switch self { case .hour: return "1 час"; case .day: return "24 часа"; case .week: return "7 дней" }
+        switch self { case .hour: return "1 hour"; case .day: return "24 hours"; case .week: return "7 days" }
     }
+    /// "Last hour", "Last 24 hours", "Last 7 days".
+    var lastTitle: String { self == .hour ? "Last hour" : "Last \(title)" }
     var refreshSeconds: UInt64 {
         switch self { case .hour: return 15; case .day: return 30; case .week: return 60 }
     }
@@ -42,21 +44,21 @@ struct StabilityTab: View {
                     Spacer()
                 }
 
-                Card("Доступность", symbol: "checkmark.circle.fill", tint: BP.forest) {
+                Card("Uptime", symbol: "checkmark.circle.fill", tint: BP.forest) {
                     availabilityStrip.frame(height: 40)
                     availabilityLegend
                 }
-                Card("Задержка", symbol: "timer", tint: BP.honey) {
+                Card("Latency", symbol: "timer", tint: BP.honey) {
                     LatencyChart(points: points).frame(height: 220)
                 }
-                Card("Пропускная способность", symbol: "arrow.up.arrow.down", tint: BP.sky) {
+                Card("Throughput", symbol: "arrow.up.arrow.down", tint: BP.sky) {
                     ThroughputChart(points: points).frame(height: 220)
                 }
-                Card("Перерывы", symbol: "exclamationmark.triangle.fill", tint: BP.berry,
+                Card("Outages", symbol: "exclamationmark.triangle.fill", tint: BP.berry,
                      trailing: AnyView(Text("\(outages.count)").font(.r(13, .medium)).monospacedDigit().foregroundStyle(BP.ink2)
                         .padding(.horizontal, 10).padding(.vertical, 3).background(Capsule().fill(BP.well)))) {
                     if outages.isEmpty {
-                        EmptyHint(symbol: "checkmark.seal", text: "Перерывов за \(range.title) не было")
+                        EmptyHint(symbol: "checkmark.seal", text: "No outages in the \(range.lastTitle.lowercased())")
                     } else {
                         outageList
                     }
@@ -87,13 +89,13 @@ struct StabilityTab: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(tint).frame(width: 8, height: 8)
-                    Text("За \(r.title)").font(.r(13)).foregroundStyle(BP.ink2)
+                    Text(r.lastTitle).font(.r(13)).foregroundStyle(BP.ink2)
                 }
                 Text(Fmt.percent(s?.uptime))
                     .font(.r(30, .semibold))
                     .foregroundStyle(ink)
                     .monospacedDigit()
-                Text(s.map { $0.outages == 0 ? "без перерывов" : "перерывов: \($0.outages), всего \(Fmt.duration($0.downtime))" } ?? " ")
+                Text(s.map { $0.outages == 0 ? "no outages" : "outages: \($0.outages), \(Fmt.duration($0.downtime)) total" } ?? " ")
                     .font(.r(12)).foregroundStyle(BP.ink2).lineLimit(1)
             }
             .padding(18)
@@ -139,10 +141,10 @@ struct StabilityTab: View {
         }
         var title: String {
             switch self {
-            case .good: return "подключён"
-            case .degraded: return "сбои"
-            case .down: return "нет связи"
-            case .off: return "VPN выключен"
+            case .good: return "connected"
+            case .degraded: return "hiccups"
+            case .down: return "no connection"
+            case .off: return "VPN off"
             }
         }
     }
@@ -174,16 +176,16 @@ struct StabilityTab: View {
         let segs = Self.segments(samples, range: range.rawValue).filter { $0.end > start }
         return Chart {
             // Background = no data (helper not running).
-            RectangleMark(xStart: .value("Начало", start), xEnd: .value("Конец", end),
+            RectangleMark(xStart: .value("Start", start), xEnd: .value("End", end),
                           yStart: .value("y", 0), yEnd: .value("y", 1))
                 .foregroundStyle(BP.well)
             ForEach(segs) { seg in
-                RectangleMark(xStart: .value("Начало", max(seg.start, start)), xEnd: .value("Конец", seg.end),
+                RectangleMark(xStart: .value("Start", max(seg.start, start)), xEnd: .value("End", seg.end),
                               yStart: .value("y", 0), yEnd: .value("y", 1))
                     .foregroundStyle(seg.kind.color)
             }
             ForEach(outages) { o in
-                RectangleMark(xStart: .value("Начало", max(o.start, start)), xEnd: .value("Конец", o.end ?? end),
+                RectangleMark(xStart: .value("Start", max(o.start, start)), xEnd: .value("End", o.end ?? end),
                               yStart: .value("y", 0), yEnd: .value("y", 1))
                     .foregroundStyle(BP.berry)
             }
@@ -198,7 +200,7 @@ struct StabilityTab: View {
     private var availabilityLegend: some View {
         HStack(spacing: 14) {
             ForEach(Kind.allCases, id: \.self) { k in legendItem(k.color, k.title) }
-            legendItem(BP.well, "нет данных")
+            legendItem(BP.well, "no data")
             Spacer()
         }
         .font(.r(12)).foregroundStyle(BP.ink2)
@@ -214,9 +216,9 @@ struct StabilityTab: View {
     private var outageList: some View {
         VStack(spacing: 2) {
             HStack {
-                Text("Начало").frame(width: 170, alignment: .leading)
-                Text("Длительность").frame(width: 120, alignment: .leading)
-                Text("Причина")
+                Text("Start").frame(width: 170, alignment: .leading)
+                Text("Duration").frame(width: 120, alignment: .leading)
+                Text("Reason")
                 Spacer()
             }
             .font(.r(12, .medium)).foregroundStyle(BP.ink3)
@@ -228,7 +230,7 @@ struct StabilityTab: View {
                     HStack(spacing: 6) {
                         Text(Fmt.duration(o.duration)).monospacedDigit()
                         if o.end == nil {
-                            Text("идёт").font(.r(11, .medium)).foregroundStyle(.white)
+                            Text("ongoing").font(.r(11, .medium)).foregroundStyle(.white)
                                 .padding(.horizontal, 7).padding(.vertical, 1).background(Capsule().fill(BP.berry))
                         }
                     }

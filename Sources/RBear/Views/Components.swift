@@ -126,7 +126,7 @@ struct HelperBanner: View {
                 } label: {
                     HStack(spacing: 8) {
                         if model.installingHelper { Spinner(tint: BP.onHoney) }
-                        Text(model.installingHelper ? "Установка…" : model.helper.buttonTitle)
+                        Text(model.installingHelper ? "Installing…" : model.helper.buttonTitle)
                     }
                 }
                 .buttonStyle(PillButtonStyle(kind: .honey, height: compact ? 36 : 40, fullWidth: compact))
@@ -144,15 +144,15 @@ struct EmergencyBanner: View {
 
     var body: some View {
         BannerCard(tint: BP.berry, ink: BP.berryInk, symbol: "exclamationmark.octagon.fill",
-                   title: "Интернет может не работать",
-                   text: "Служба VPN не отвечает, а защита всё ещё перекрывает интернет. Аварийное выключение вернёт обычный интернет (macOS попросит пароль от Mac). Потом службу VPN можно будет установить заново.",
+                   title: "Your internet may be down",
+                   text: "The VPN service isn't responding, but the kill switch is still blocking the internet. Emergency VPN off brings your normal internet back (macOS will ask for your Mac password). You can reinstall the VPN service afterwards.",
                    compact: compact) {
             Button {
                 model.emergencyOff()
             } label: {
                 HStack(spacing: 8) {
                     if model.emergencyRunning { Spinner(tint: .white) }
-                    Text(model.emergencyRunning ? "Выключаю…" : "Аварийно выключить VPN")
+                    Text(model.emergencyRunning ? "Turning off…" : "Emergency VPN off")
                 }
             }
             .buttonStyle(PillButtonStyle(kind: .berry, height: compact ? 36 : 40, fullWidth: compact))
@@ -185,7 +185,7 @@ struct ErrorBanner: View {
                         .background(Circle().fill(BP.berry.opacity(0.14)))
                 }
                 .buttonStyle(.plain)
-                .help("Скрыть")
+                .help("Hide")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -300,14 +300,11 @@ enum ChartData {
     }
 }
 
-/// Clock-time labels for chart x-axes (Russian locale).
+/// Clock-time labels for chart x-axes.
 enum ChartTime {
-    /// "14:30" for spans up to a day and a half, "2 дек." beyond that.
+    /// "14:30" for spans up to a day and a half, "Dec 2" beyond that.
     static func label(_ d: Date, span: TimeInterval) -> String {
-        if span <= 36 * 3600 {
-            return d.formatted(Date.FormatStyle(locale: Fmt.ru).hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        }
-        return d.formatted(Date.FormatStyle(locale: Fmt.ru).day().month(.abbreviated))
+        span <= 36 * 3600 ? Fmt.date(d, "HH:mm") : Fmt.date(d, "MMM d")
     }
 
     static func span(_ dates: [Date]) -> TimeInterval {
@@ -375,30 +372,30 @@ struct LatencyChart: View {
     var points: [ChartPoint]
     var body: some View {
         if points.isEmpty {
-            EmptyHint(symbol: "chart.xyaxis.line", text: "Пока нет данных")
+            EmptyHint(symbol: "chart.xyaxis.line", text: "No data yet")
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 16) {
-                    LegendDot(color: BP.honey, title: "Через туннель")
-                    LegendDot(color: BP.forest, title: "Пинг сервера")
+                    LegendDot(color: BP.honey, title: "Through tunnel")
+                    LegendDot(color: BP.forest, title: "Server ping")
                 }
                 Chart {
                     ForEach(points) { p in
                         if let v = p.tunnelMs {
-                            LineMark(x: .value("Время", p.t), y: .value("мс", v), series: .value("Серия", "Через туннель"))
+                            LineMark(x: .value("Time", p.t), y: .value("ms", v), series: .value("Series", "Through tunnel"))
                                 .foregroundStyle(BP.honey)
                                 .lineStyle(roundLine)
                                 .interpolationMethod(.monotone)
                         }
                         if let v = p.pingMs {
-                            LineMark(x: .value("Время", p.t), y: .value("мс", v), series: .value("Серия", "Пинг сервера"))
+                            LineMark(x: .value("Time", p.t), y: .value("ms", v), series: .value("Series", "Server ping"))
                                 .foregroundStyle(BP.forest)
                                 .lineStyle(roundLine)
                                 .interpolationMethod(.monotone)
                         }
                     }
                 }
-                .bearChartAxes(unit: "мс", times: points.map(\.t))
+                .bearChartAxes(unit: "ms", times: points.map(\.t))
             }
         }
     }
@@ -408,30 +405,30 @@ struct ThroughputChart: View {
     var points: [ChartPoint]
     var body: some View {
         if points.isEmpty {
-            EmptyHint(symbol: "chart.xyaxis.line", text: "Пока нет данных")
+            EmptyHint(symbol: "chart.xyaxis.line", text: "No data yet")
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 16) {
-                    LegendDot(color: BP.sky, title: "Загрузка")
-                    LegendDot(color: BP.peach, title: "Отдача")
+                    LegendDot(color: BP.sky, title: "Download")
+                    LegendDot(color: BP.peach, title: "Upload")
                 }
                 Chart {
                     ForEach(points) { p in
-                        AreaMark(x: .value("Время", p.t), y: .value("Мбит/с", p.downBps * 8 / 1e6), series: .value("Серия", "Загрузка"))
+                        AreaMark(x: .value("Time", p.t), y: .value("Mbit/s", p.downBps * 8 / 1e6), series: .value("Series", "Download"))
                             .foregroundStyle(LinearGradient(colors: [BP.sky.opacity(0.35), BP.sky.opacity(0.02)],
                                                             startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.monotone)
-                        LineMark(x: .value("Время", p.t), y: .value("Мбит/с", p.downBps * 8 / 1e6), series: .value("Серия", "Загрузка"))
+                        LineMark(x: .value("Time", p.t), y: .value("Mbit/s", p.downBps * 8 / 1e6), series: .value("Series", "Download"))
                             .foregroundStyle(BP.sky)
                             .lineStyle(roundLine)
                             .interpolationMethod(.monotone)
-                        LineMark(x: .value("Время", p.t), y: .value("Мбит/с", p.upBps * 8 / 1e6), series: .value("Серия", "Отдача"))
+                        LineMark(x: .value("Time", p.t), y: .value("Mbit/s", p.upBps * 8 / 1e6), series: .value("Series", "Upload"))
                             .foregroundStyle(BP.peach)
                             .lineStyle(roundLine)
                             .interpolationMethod(.monotone)
                     }
                 }
-                .bearChartAxes(unit: "Мбит/с", times: points.map(\.t))
+                .bearChartAxes(unit: "Mbit/s", times: points.map(\.t))
             }
         }
     }

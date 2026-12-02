@@ -22,7 +22,7 @@
 rbear sends **all** the internet traffic from your Mac through **your own
 server**. Websites see the IP address of your server, not your home IP.
 
-- 🧸 **Easy.** It is a small bear in the menu bar. Click it, then click "Включить" (Turn on).
+- 🧸 **Easy.** It is a small bear in the menu bar. Click it, then click **Turn on**.
 - ⚡ **Fast.** It uses several SSH connections at the same time, so it is fast:
   usually tens or hundreds of Mbit/s.
 - 🔒 **Safe.** It has a *kill switch*. If the tunnel breaks, your Mac does not
@@ -31,9 +31,6 @@ server**. Websites see the IP address of your server, not your home IP.
   SSH you use to log in.
 - 📞 **Calls work.** Zoom and Google Meet get their own SSH connections, so
   calls stay smooth.
-
-> The app is in Russian. This guide shows each Russian button name with its
-> English meaning in brackets, for example "Включить" (Turn on).
 
 ---
 
@@ -72,10 +69,10 @@ Homebrew, builds the app and copies it to **Applications**.
 ### First start
 
 1. A **bear appears in the menu bar** at the top of the screen. Click it.
-2. Click **"Установить службу VPN"** (Install the VPN service). macOS asks for
+2. Click **Install VPN service**. macOS asks for
    your Mac password. You do this **only once**. The VPN service is the
    background part of rbear. It turns the tunnel and the protection on and off.
-3. Click **"Добавить сервер"** (Add server). Type the server IP, the SSH user
+3. Click **Add server**. Type the server IP, the SSH user
    (often `root`) and, if you want, a name like "London".
 4. rbear sets up the server for you. It:
    - checks that SSH works;
@@ -87,7 +84,7 @@ Homebrew, builds the app and copies it to **Applications**.
   <img src="docs/images/setup-light.png" width="520" alt="Server setup steps">
 </p>
 
-5. Click **"Включить"** (Turn on). The bear turns **green**. Done! 🎉
+5. Click **Turn on**. The bear turns **green**. Done! 🎉
 
 ---
 
@@ -113,16 +110,16 @@ Click the bear to open the menu. You can:
 
 - turn the VPN **on or off**;
 - see the **ping**, **download** and **upload** speed;
-- see which **server** you use, and **change** it with "Сменить" (Change);
-- open the **dashboard** with "Панель" (Panel);
-- **quit** with "Выйти" (Quit). **Quitting turns the VPN off.**
+- see which **server** you use, and change it with **Switch**;
+- open the **Dashboard**;
+- **Quit**. **Quitting turns the VPN off.**
 
 Opening the app turns the VPN on. If you open the app again while it already
 runs, the menu pops up.
 
 ### The dashboard
 
-Click **"Панель"** (Panel) to open the big window.
+Click **Dashboard** to open the big window.
 
 <p align="center">
   <img src="docs/images/dash-overview-light.png" width="760" alt="Dashboard: overview">
@@ -130,23 +127,27 @@ Click **"Панель"** (Panel) to open the big window.
 
 | Tab | What you find there |
 |---|---|
-| **Обзор** (Overview) | status, your public IP, speed, latency chart |
-| **Серверы** (Servers) | your servers: add, edit, delete, choose the default one ⭐ |
-| **Соединения** (Connections) | each SSH connection and its delay; which apps use the internet now |
-| **Скорость** (Speed) | run a speed test and see old results |
-| **Стабильность** (Stability) | uptime and a list of breaks (when, how long, why) for 1 hour, 24 hours or 7 days |
-| **Защита** (Protection) | kill switch, DNS and a **leak test** |
-| **Настройки** (Settings) | number of SSH connections, local network, start at login, uninstall |
-| **Лог** (Log) | a technical log, useful when something goes wrong |
+| **Overview** | status, your public IP, speed, latency chart |
+| **Servers** | your servers: add, edit, delete, choose the default one ⭐ |
+| **Connections** | each SSH connection and its delay; which apps use the internet now |
+| **Speed** | run a speed test and see old results |
+| **Stability** | uptime and a list of breaks (when, how long, why) for 1 hour, 24 hours or 7 days |
+| **Protection** | kill switch, DNS and a **leak test** |
+| **Settings** | number of SSH connections, local network, start at login, uninstall |
+| **Log** | a technical log, useful when something goes wrong |
 
 ### Many servers
 
 You can add as many servers as you like (up to 20).
 
-- The server with the ⭐ **star** is the **default**. "Включить" (Turn on) uses it.
-- To use another server **right now**, click "Подключиться" (Connect) next to
-  it, or choose it with "Сменить" (Change) in the bear menu. The VPN switches
-  without turning off.
+- The server with the ⭐ **star** is the **default**. **Turn on** uses it.
+- To use another server **right now**, click **Connect** next to it, or
+  choose it with **Switch** in the bear menu. The VPN switches without
+  turning off.
+
+<p align="center">
+  <img src="docs/images/popover-servers-light.png" width="300" alt="Switching servers in the bear menu">
+</p>
 
 <p align="center">
   <img src="docs/images/dash-servers-light.png" width="760" alt="Dashboard: servers">
@@ -160,7 +161,7 @@ You can add as many servers as you like (up to 20).
 
 ### Leak test
 
-Open **Защита** (Protection) and click **"Проверить утечки"** (Check for leaks).
+Open **Protection** and click **Check for leaks**.
 Six different websites tell you which IP they see. All of them must show
 **your server**. Sometimes a website shows the server's **IPv6** address. That
 is fine and is not a leak.
@@ -176,9 +177,9 @@ is fine and is not a leak.
 This can happen when the VPN is on but the server does not answer. The kill
 switch blocks the internet on purpose, so your real IP never leaks.
 
-1. **Easy way:** click the bear, then **"Выключить"** (Turn off).
-2. **If the app does not work:** the menu shows a red button,
-   **"Аварийно выключить VPN"** (Emergency VPN off). Click it.
+1. **Easy way:** click the bear, then **Turn off**.
+2. **If the VPN service does not answer:** the menu shows a red button,
+   **Emergency VPN off**. Click it.
 3. **If nothing works:** open Terminal and run:
    ```bash
    sudo rbear-off
@@ -203,14 +204,16 @@ git pull
 make install
 ```
 
-After an update, the bear menu says **"RBear обновился"** (RBear was updated).
-Click **"Обновить службу VPN"** (Update the VPN service) and enter your Mac
-password. The VPN stays on during the update.
+After an update, the bear menu says **RBear was updated**. Click **Update VPN
+service** and enter your Mac password. The VPN stays on during the update.
+
+<p align="center">
+  <img src="docs/images/popover-outdated-light.png" width="300" alt="RBear was updated">
+</p>
 
 ## Uninstall
 
-Go to **Настройки** (Settings) and click **"Удалить rbear"** (Delete rbear),
-or run `sudo rbear-off --uninstall` in Terminal. Then delete
+Go to **Settings** and click **Uninstall rbear**, or run `sudo rbear-off --uninstall` in Terminal. Then delete
 `/Applications/RBear.app`.
 
 ---

@@ -19,7 +19,7 @@ enum Probes {
         defer { s.invalidateAndCancel() }
         let sem = DispatchSemaphore(value: 0)
         let lock = NSLock()
-        var out: (Data?, Int, TimeInterval, String?) = (nil, 0, timeout, "таймаут")
+        var out: (Data?, Int, TimeInterval, String?) = (nil, 0, timeout, "timeout")
         let t0 = Date()
         let task = s.dataTask(with: req) { d, r, e in
             lock.lock()
@@ -28,7 +28,7 @@ enum Probes {
             sem.signal()
         }
         task.resume()
-        if sem.wait(timeout: .now() + timeout + 2) == .timedOut { task.cancel(); return (nil, 0, timeout, "таймаут") }
+        if sem.wait(timeout: .now() + timeout + 2) == .timedOut { task.cancel(); return (nil, 0, timeout, "timeout") }
         lock.lock(); defer { lock.unlock() }
         return out
     }
@@ -83,7 +83,7 @@ enum Probes {
 
         lat.sort()
         let median = lat.isEmpty ? nil : lat[lat.count / 2]
-        let err = (downMbps == nil && upMbps == nil) ? "Замер не удался: \(derr ?? "нет ответа")" : nil
+        let err = (downMbps == nil && upMbps == nil) ? "Speed test failed: \(derr ?? "no response")" : nil
         return SpeedTestResult(date: Date(), downloadMbps: downMbps, uploadMbps: upMbps, latencyMs: median, error: err)
     }
 
@@ -128,7 +128,7 @@ enum Probes {
         let mine = localIPv6Prefixes()
         let probes = leakServices.map { (name, url) -> LeakCheckResult.Probe in
             let (d, code, _, err) = get(url, timeout: 8)
-            guard code == 200, let d else { return .init(service: name, ip: nil, ok: false, error: err ?? "ответ HTTP \(code)") }
+            guard code == 200, let d else { return .init(service: name, ip: nil, ok: false, error: err ?? "HTTP \(code)") }
             var text = String(decoding: d, as: UTF8.self)
             if url.hasSuffix("trace") {
                 text = text.lines.first { $0.hasPrefix("ip=") }.map { String($0.dropFirst(3)) } ?? ""
@@ -136,7 +136,7 @@ enum Probes {
             let ip = text.trimmed
             if ip.contains(":"), let pfx = ipv6Prefix(ip) {
                 return .init(service: name, ip: ip, ok: !mine.contains(pfx),
-                             error: mine.contains(pfx) ? "это IPv6 вашего Mac — трафик идёт мимо туннеля" : nil)
+                             error: mine.contains(pfx) ? "this is your Mac's IPv6 — traffic bypasses the tunnel" : nil)
             }
             return .init(service: name, ip: ip, ok: ip == expected, error: nil)
         }
@@ -153,6 +153,6 @@ enum Probes {
         let r = sh("/usr/bin/ssh", args, input: "HEAD / HTTP/1.0\r\nHost: one.one.one.one\r\nConnection: close\r\n\r\n", timeout: 25)
         if r.out.hasPrefix("HTTP/") { return nil }
         let e = r.err.trimmed
-        return e.isEmpty ? "сервер не пропустил соединение (разрешён ли AllowTcpForwarding в sshd?)" : e
+        return e.isEmpty ? "the server refused to forward (is AllowTcpForwarding enabled in sshd?)" : e
     }
 }

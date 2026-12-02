@@ -219,7 +219,7 @@ struct PillButtonStyle: ButtonStyle {
     }
 }
 
-/// Small tinted text button (e.g. "Очистить", "Выбрать…").
+/// Small tinted text button (e.g. "Clear", "Choose…").
 struct SoftButtonStyle: ButtonStyle {
     var tint: Color = BP.honeyInk
     func makeBody(configuration: Configuration) -> some View {

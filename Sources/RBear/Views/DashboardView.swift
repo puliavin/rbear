@@ -28,14 +28,14 @@ extension DashTab {
     }
     var subtitle: String {
         switch self {
-        case .overview: return "Как дела у медведя"
-        case .servers: return "Куда медведь прокладывает туннель"
-        case .connections: return "SSH-пул и активные соединения"
-        case .speed: return "Замеры скорости через туннель"
-        case .stability: return "Доступность, задержка и перерывы"
-        case .protection: return "Kill switch, DNS и проверка утечек"
-        case .settings: return "Соединения и система"
-        case .log: return "Журнал службы VPN"
+        case .overview: return "How the bear is doing"
+        case .servers: return "Where the bear digs its tunnel"
+        case .connections: return "SSH pool and active connections"
+        case .speed: return "Speed tests through the tunnel"
+        case .stability: return "Uptime, latency and outages"
+        case .protection: return "Kill switch, DNS and leak check"
+        case .settings: return "Connections and system"
+        case .log: return "VPN service log"
         }
     }
 }
@@ -53,7 +53,7 @@ struct DashboardView: View {
         .ignoresSafeArea(.container, edges: .top)
         .fontDesign(.rounded)
         .foregroundStyle(BP.ink)
-        .environment(\.locale, Fmt.ru)
+        .environment(\.locale, Fmt.locale)
         .sheet(item: $model.setupRequest) { req in
             ServerSheet(request: req).environmentObject(model)
         }
@@ -67,7 +67,7 @@ struct DashboardView: View {
                 BearMascot(mood: MascotMood(model.bearState), size: 40)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("rbear").font(.r(19, .semibold)).foregroundStyle(BP.ink)
-                    Text("версия \(RB.version)").font(.r(11)).foregroundStyle(BP.ink3)
+                    Text("version \(RB.version)").font(.r(11)).foregroundStyle(BP.ink3)
                 }
             }
             .padding(.horizontal, 6)
@@ -171,7 +171,7 @@ struct DashboardView: View {
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 8)
         .bearCard(radius: 18)
-        .help(model.isOn ? "Выключить VPN" : "Включить VPN")
+        .help(model.isOn ? "Turn off VPN" : "Turn on VPN")
     }
 }
 

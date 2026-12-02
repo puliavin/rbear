@@ -56,10 +56,10 @@ enum KillSwitch {
                 Log.info("pf: main ruleset lacks com.apple anchor — reloading /etc/pf.conf")
                 sh(pfctl, ["-f", "/etc/pf.conf"])
             }
-            if !anchorReferenced() { return "в /etc/pf.conf нет 'anchor \"com.apple/*\"' — kill switch не может работать" }
+            if !anchorReferenced() { return "/etc/pf.conf has no 'anchor \"com.apple/*\"' — the kill switch cannot work" }
         }
         let load = sh(pfctl, ["-a", RB.anchor, "-f", "-"], input: rules(s))
-        if !load.ok { return "правила pf не загрузились: \(load.err.trimmed)" }
+        if !load.ok { return "pf rules did not load: \(load.err.trimmed)" }
 
         // Hold our own pf reference unless a live one exists (tokens die at
         // reboot and someone may have run `pfctl -d`).
@@ -71,7 +71,7 @@ enum KillSwitch {
                 _ = writeFile(RB.pfTokenFile, String(token) + "\n")
             }
         }
-        return active() ? nil : "kill switch не включился"
+        return active() ? nil : "the kill switch did not turn on"
     }
 
     static func disable() {

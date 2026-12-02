@@ -2,7 +2,7 @@ import Foundation
 
 /// Every filesystem location and constant shared by the app and the daemon.
 public enum RB {
-    public static let version = "2.0.2"
+    public static let version = "2.0.3"
 
     // Installed layout (root-owned)
     public static let installDir = "/usr/local/libexec/rbear"

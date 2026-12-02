@@ -12,7 +12,7 @@ struct LogTab: View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 Toggle(isOn: $autoRefresh) {
-                    Text("Автообновление").font(.r(13)).foregroundStyle(BP.ink2)
+                    Text("Auto-refresh").font(.r(13)).foregroundStyle(BP.ink2)
                 }
                 .bearSwitch()
                 .controlSize(.small)
@@ -22,21 +22,21 @@ struct LogTab: View {
                     .lineLimit(1).truncationMode(.middle)
                 Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(SoftButtonStyle(tint: BP.ink2))
-                    .help("Обновить")
+                    .help("Refresh")
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
                     copied = true
                     Task { try? await Task.sleep(nanoseconds: 1_500_000_000); copied = false }
                 } label: {
-                    Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .buttonStyle(SoftButtonStyle(tint: copied ? BP.forestInk : BP.honeyInk))
                 .disabled(lines.isEmpty)
             }
             ScrollViewReader { proxy in
                 ScrollView([.vertical, .horizontal]) {
-                    Text(lines.isEmpty ? "Лог пуст" : lines.joined(separator: "\n"))
+                    Text(lines.isEmpty ? "Log is empty" : lines.joined(separator: "\n"))
                         .font(.system(size: 11.5, design: .monospaced))
                         .lineSpacing(3)
                         .foregroundStyle(lines.isEmpty ? BP.ink3 : BP.ink)
@@ -68,7 +68,7 @@ struct LogTab: View {
 #if DEBUG
         if model.debugFrozen { lines = DebugRender.mockLog(); return }
 #endif
-        guard model.helper == .ok else { error = "Служба VPN недоступна"; return }
+        guard model.helper == .ok else { error = "VPN service is unavailable"; return }
         do {
             let r = try await Daemon.send(Request(.logs, lines: 300), timeout: 8)
             let new = r.logs ?? []

@@ -35,11 +35,11 @@ final class SetupRunner: ObservableObject {
 
     private func reset() {
         steps = [
-            Step(id: 0, title: "Проверка SSH-доступа к \(server.user)@\(server.ip)"),
-            Step(id: 1, title: "Создание ключа туннеля"),
-            Step(id: 2, title: "Установка ключа на сервер"),
-            Step(id: 3, title: "Получение ключей сервера"),
-            Step(id: 4, title: "Проверка туннеля и сохранение настроек"),
+            Step(id: 0, title: "Checking SSH access to \(server.user)@\(server.ip)"),
+            Step(id: 1, title: "Creating the tunnel key"),
+            Step(id: 2, title: "Installing the key on the server"),
+            Step(id: 3, title: "Fetching the server's host keys"),
+            Step(id: 4, title: "Testing the tunnel and saving settings"),
         ]
         finished = false
         errorTitle = nil
@@ -97,8 +97,8 @@ final class SetupRunner: ObservableObject {
     }
 
     private static func sshFailureText(_ r: Proc.Result) -> String {
-        if r.timedOut { return "Превышено время ожидания ssh.\n" + r.stderr }
-        return r.stderr.isEmpty ? "ssh завершился с кодом \(r.status)" : r.stderr
+        if r.timedOut { return "ssh timed out.\n" + r.stderr }
+        return r.stderr.isEmpty ? "ssh exited with code \(r.status)" : r.stderr
     }
 
     /// Appends the tunnel key, restricted to port forwarding. Runs as `sh -s` with
@@ -127,7 +127,7 @@ final class SetupRunner: ObservableObject {
         let model = AppModel.shared
         if model.endpointLocked(server.id),
            let cur = model.status?.settings.server(server.id), cur.endpoint != server.endpoint {
-            return fail(0, "Чтобы сменить адрес сервера, через который работает VPN, сначала выключите VPN", nil)
+            return fail(0, "Turn off the VPN first to change the address of the server it's using", nil)
         }
 
         // a. Our own SSH access works
@@ -136,7 +136,7 @@ final class SetupRunner: ObservableObject {
         if Task.isCancelled { return }
         guard test.ok else {
             showSSHHint = true
-            return fail(0, "Не удалось подключиться к серверу по SSH", Self.sshFailureText(test))
+            return fail(0, "Couldn't connect to the server over SSH", Self.sshFailureText(test))
         }
         set(0, .done)
 
@@ -147,14 +147,14 @@ final class SetupRunner: ObservableObject {
             let r = try await Daemon.send(Request(.prepareSetup, server: server), timeout: 30)
             pub = (r.publicKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            return fail(1, "Служба VPN не смогла подготовить ключ", error.localizedDescription)
+            return fail(1, "The VPN service couldn't create the key", error.localizedDescription)
         }
         if Task.isCancelled { return }
         let fields = pub.split(separator: " ", omittingEmptySubsequences: true)
         guard fields.count >= 2, RB.hostKeyTypes.contains(String(fields[0])) || fields[0].hasPrefix("ssh-"),
               fields[1].range(of: "^[A-Za-z0-9+/=]+$", options: .regularExpression) != nil,
               !pub.contains("'"), !pub.contains("\n"), !pub.contains("\\") else {
-            return fail(1, "Служба VPN вернула некорректный ключ", pub)
+            return fail(1, "The VPN service returned an invalid key", pub)
         }
         let keyBody = String(fields[1])
         set(1, .done, note: String(fields[0]))
@@ -164,7 +164,7 @@ final class SetupRunner: ObservableObject {
         let inst = await ssh("sh -s", input: Self.installScript(keyBody: keyBody, pub: pub))
         if Task.isCancelled { return }
         guard inst.ok else {
-            return fail(2, "Не удалось добавить ключ в ~/.ssh/authorized_keys", Self.sshFailureText(inst))
+            return fail(2, "Couldn't add the key to ~/.ssh/authorized_keys", Self.sshFailureText(inst))
         }
         set(2, .done)
 
@@ -183,10 +183,10 @@ final class SetupRunner: ObservableObject {
             if hostKeys.isEmpty { scanFailure = scan.ok ? nil : Self.sshFailureText(scan) }
         }
         guard !hostKeys.isEmpty else {
-            return fail(3, "Не удалось получить ключи сервера",
-                        scanFailure ?? "Ни /etc/ssh/ssh_host_*_key.pub, ни ssh-keyscan не вернули подходящих ключей.")
+            return fail(3, "Couldn't fetch the server's host keys",
+                        scanFailure ?? "Neither /etc/ssh/ssh_host_*_key.pub nor ssh-keyscan returned usable keys.")
         }
-        set(3, .done, note: "\(hostKeys.count) шт.")
+        set(3, .done, note: "\(hostKeys.count) found")
 
         // e. Daemon verifies forwarding with the new key and saves everything (up to ~30 s)
         set(4, .running)
@@ -194,7 +194,7 @@ final class SetupRunner: ObservableObject {
             _ = try await Daemon.send(Request(.completeSetup, server: server, hostKeys: hostKeys), timeout: 90)
         } catch {
             if Task.isCancelled { return }
-            return fail(4, "Проверка туннеля не прошла", error.localizedDescription)
+            return fail(4, "Tunnel test failed", error.localizedDescription)
         }
         set(4, .done)
         finished = true

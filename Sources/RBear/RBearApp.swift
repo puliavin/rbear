@@ -33,31 +33,31 @@ enum MainMenu {
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Открыть панель", action: #selector(AppDelegate.openDashboard(_:)), keyEquivalent: "0")
+        appMenu.addItem(withTitle: "Open Dashboard", action: #selector(AppDelegate.openDashboard(_:)), keyEquivalent: "0")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Скрыть RBear", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide RBear", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Выйти (выключит VPN)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit (turns VPN off)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         main.addItem(appItem)
 
         let editItem = NSMenuItem()
-        let edit = NSMenu(title: "Правка")
-        edit.addItem(withTitle: "Отменить", action: Selector(("undo:")), keyEquivalent: "z")
-        let redo = edit.addItem(withTitle: "Повторить", action: Selector(("redo:")), keyEquivalent: "z")
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
         redo.keyEquivalentModifierMask = [.command, .shift]
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Скопировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Выбрать все", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         main.addItem(editItem)
 
         let winItem = NSMenuItem()
-        let win = NSMenu(title: "Окно")
-        win.addItem(withTitle: "Закрыть", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        win.addItem(withTitle: "Свернуть", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let win = NSMenu(title: "Window")
+        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         winItem.submenu = win
         main.addItem(winItem)
         return main
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The app manages the VPN through the root helper; it must never run as root itself.
         if geteuid() == 0 {
-            FileHandle.standardError.write(Data("RBear не должен запускаться от root.\n".utf8))
+            FileHandle.standardError.write(Data("RBear must not run as root.\n".utf8))
             exit(1)
         }
         NSApp.setActivationPolicy(.accessory)
@@ -131,7 +131,7 @@ struct PopoverRoot: View {
         MenuContent()
             .environmentObject(model)
             .environment(\.mascotActive, visibility.popover)
-            .environment(\.locale, Fmt.ru)
+            .environment(\.locale, Fmt.locale)
     }
 }
 
@@ -142,7 +142,7 @@ struct DashboardRoot: View {
         DashboardView()
             .environmentObject(model)
             .environment(\.mascotActive, visibility.window)
-            .environment(\.locale, Fmt.ru)
+            .environment(\.locale, Fmt.locale)
     }
 }
 

@@ -250,7 +250,7 @@ enum Helper {
         case failed(String)
         var errorDescription: String? {
             switch self {
-            case .cancelled: return "Отменено"
+            case .cancelled: return "Cancelled"
             case .missing(let s): return s
             case .failed(let s): return s
             }
@@ -274,12 +274,12 @@ enum Helper {
         let r = await Proc.run("/usr/bin/osascript", ["-e", script], timeout: 900, terminateOnCancel: false)
         guard r.ok else {
             if r.stderr.contains("(-128)") { throw Failure.cancelled }
-            if r.timedOut { throw Failure.failed("Превышено время ожидания") }
+            if r.timedOut { throw Failure.failed("Timed out") }
             var msg = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             // "0:123: execution error: <message> (1)" -> "<message>"
             if let range = msg.range(of: "execution error: ") { msg = String(msg[range.upperBound...]) }
             if let paren = msg.range(of: #"\s*\(-?\d+\)$"#, options: .regularExpression) { msg.removeSubrange(paren) }
-            throw Failure.failed(msg.isEmpty ? "Команда завершилась с кодом \(r.status)" : msg)
+            throw Failure.failed(msg.isEmpty ? "Command exited with code \(r.status)" : msg)
         }
     }
 
@@ -298,7 +298,7 @@ enum Helper {
 
     static func install() async throws {
         guard let url = bundledInstaller, FileManager.default.fileExists(atPath: url.path) else {
-            throw Failure.missing("Не найден install.sh в ресурсах приложения. Запустите собранный RBear.app, а не голый бинарник.")
+            throw Failure.missing("install.sh not found in the app resources. Run the built RBear.app, not the bare binary.")
         }
         try await runAsAdmin(shellQuote(url.path))
     }
@@ -306,14 +306,14 @@ enum Helper {
     /// Stops the helper, removes the kill switch and restores DNS without the helper's help.
     static func emergencyOff() async throws {
         guard let path = offScriptPath else {
-            throw Failure.missing("Не найден rbear-off. Выполните в Терминале: sudo pfctl -a com.apple/rbear -F all, затем верните DNS в Системных настройках.")
+            throw Failure.missing("rbear-off not found. Run in Terminal: sudo pfctl -a com.apple/rbear -F all, then restore DNS in System Settings.")
         }
         try await runAsAdmin(shellQuote(path))
     }
 
     static func uninstall() async throws {
         guard let path = offScriptPath else {
-            throw Failure.missing("Не найден rbear-off — похоже, rbear уже удалён.")
+            throw Failure.missing("rbear-off not found — looks like rbear is already uninstalled.")
         }
         try await runAsAdmin(shellQuote(path) + " --uninstall")
     }

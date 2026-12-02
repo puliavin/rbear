@@ -154,7 +154,14 @@ final class History {
         }
         if let d = FileManager.default.contents(atPath: outagesFile),
            let o = try? JSON.decoder.decode([Outage].self, from: d) {
-            outages = o
+            // Outage reasons written by 2.0.x were Russian; show them in English.
+            let legacy: [String: String] = [
+                "\u{0421}\u{043e}\u{043d} / \u{043f}\u{0440}\u{043e}\u{0431}\u{0443}\u{0436}\u{0434}\u{0435}\u{043d}\u{0438}\u{0435}": "Sleep / wake",
+                "mihomo \u{0437}\u{0430}\u{0432}\u{0435}\u{0440}\u{0448}\u{0438}\u{043b}\u{0441}\u{044f}": "mihomo stopped",
+                "mihomo \u{043d}\u{0435} \u{043e}\u{0442}\u{0432}\u{0435}\u{0447}\u{0430}\u{0435}\u{0442}": "mihomo is not responding",
+                "\u{041d}\u{0435}\u{0442} \u{0441}\u{0432}\u{044f}\u{0437}\u{0438} \u{0441} \u{0441}\u{0435}\u{0440}\u{0432}\u{0435}\u{0440}\u{043e}\u{043c}": "No connection to the server",
+            ]
+            outages = o.map { var x = $0; if let en = legacy[x.reason] { x.reason = en }; return x }
             // An outage left open by a crash/reboot ends at the last known sample.
             if let i = outages.indices.last, outages[i].end == nil {
                 outages[i].end = max(outages[i].start, samples.last?.t ?? outages[i].start)

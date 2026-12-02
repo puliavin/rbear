@@ -11,7 +11,7 @@ struct ServersTab: View {
         ScrollView {
             VStack(spacing: 14) {
                 if model.helper != .ok {
-                    EmptyHint(symbol: "server.rack", text: "Серверы появятся, когда заработает служба VPN")
+                    EmptyHint(symbol: "server.rack", text: "Servers will show up once the VPN service is running")
                         .padding(.vertical, 40)
                         .bearCard()
                 } else if !model.hasServers {
@@ -32,27 +32,27 @@ struct ServersTab: View {
             .animation(Motion.spring, value: model.servers)
             .animation(Motion.spring, value: model.status?.activeServerID)
         }
-        .confirmationDialog(pendingDelete.map { "Удалить сервер «\($0.displayName)»?" } ?? "",
+        .confirmationDialog(pendingDelete.map { "Remove server “\($0.displayName)”?" } ?? "",
                             isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                             presenting: pendingDelete) { sv in
-            Button("Удалить", role: .destructive) { delete(sv) }
-            Button("Отмена", role: .cancel) {}
+            Button("Remove", role: .destructive) { delete(sv) }
+            Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("rbear забудет сервер и его ключи. Ключ туннеля на самом сервере останется в ~/.ssh/authorized_keys.")
+            Text("rbear will forget the server and its keys. The tunnel key stays on the server in ~/.ssh/authorized_keys.")
         }
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: 14) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ваши серверы").font(.r(17, .medium))
-                (Text("Звёздочка ") + Text(Image(systemName: "star.fill")).foregroundColor(BP.honey)
-                 + Text(" — сервер по умолчанию: его включает кнопка «Включить»."))
+                Text("Your servers").font(.r(17, .medium))
+                (Text("The ") + Text(Image(systemName: "star.fill")).foregroundColor(BP.honey)
+                 + Text(" marks the default server — the one “Turn on” uses."))
                     .font(.r(12)).foregroundStyle(BP.ink2)
             }
             Spacer()
             Button { model.setupRequest = .add() } label: {
-                Label("Добавить сервер", systemImage: "plus")
+                Label("Add server", systemImage: "plus")
             }
             .buttonStyle(PillButtonStyle(kind: .honey, height: 38))
         }
@@ -63,7 +63,7 @@ struct ServersTab: View {
     private var footnote: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "arrow.triangle.swap").foregroundStyle(BP.ink3)
-            Text("Переключаться между серверами можно на ходу — здесь или в меню медведя. Kill switch пропускает SSH ко всем серверам из списка, поэтому новый сервер можно добавить, не выключая VPN.")
+            Text("You can switch servers on the fly — here or in the bear menu. The kill switch lets SSH through to every server in the list, so you can add a new one without turning the VPN off.")
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.r(12)).foregroundStyle(BP.ink2).lineSpacing(1.5)
@@ -74,13 +74,13 @@ struct ServersTab: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             MascotBadge(state: .attention, size: 132)
-            Text("Пока ни одного сервера").font(.r(22, .semibold))
-            Text("Добавьте Linux-сервер, на который вы ходите по SSH. rbear установит на него свой ключ туннеля — ему разрешён только проброс портов.")
+            Text("No servers yet").font(.r(22, .semibold))
+            Text("Add a Linux server you can reach over SSH. rbear installs its own tunnel key on it — the key can only forward ports.")
                 .font(.r(14)).foregroundStyle(BP.ink2).multilineTextAlignment(.center).lineSpacing(2)
                 .frame(maxWidth: 420)
                 .fixedSize(horizontal: false, vertical: true)
             Button { model.setupRequest = .add() } label: {
-                Label("Добавить сервер", systemImage: "plus")
+                Label("Add server", systemImage: "plus")
             }
             .buttonStyle(PillButtonStyle(kind: .honey, height: 44))
             .padding(.top, 6)
@@ -169,7 +169,7 @@ struct ServerRow: View {
         }
         .buttonStyle(.plain)
         .disabled(isDefault || busy)
-        .help(isDefault ? "Сервер по умолчанию" : "Сделать сервером по умолчанию")
+        .help(isDefault ? "Default server" : "Make default")
         .animation(Motion.spring, value: isDefault)
     }
 
@@ -177,11 +177,11 @@ struct ServerRow: View {
         if busy {
             Spinner(tint: BP.ink2)
         } else if inUse {
-            badge(connecting ? "подключается" : "используется", fg: BP.forestInk, bg: BP.forest, dot: true)
+            badge(connecting ? "connecting" : "in use", fg: BP.forestInk, bg: BP.forest, dot: true)
         } else if setUp {
-            badge("настроен", fg: BP.ink2, bg: BP.ink3, dot: false)
+            badge("set up", fg: BP.ink2, bg: BP.ink3, dot: false)
         } else {
-            badge("нужна настройка", fg: BP.honeyInk, bg: BP.honey, dot: false)
+            badge("needs setup", fg: BP.honeyInk, bg: BP.honey, dot: false)
         }
     }
 
@@ -199,29 +199,29 @@ struct ServerRow: View {
 
     @ViewBuilder private var primaryAction: some View {
         if !setUp {
-            Button("Настроить") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
+            Button("Set up") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
                 .buttonStyle(SoftButtonStyle(tint: BP.honeyInk))
         } else if !inUse {
-            Button("Подключиться") { model.connect(to: server.id) }
+            Button("Connect") { model.connect(to: server.id) }
                 .buttonStyle(SoftButtonStyle(tint: BP.forestInk))
                 .disabled(model.vpnActionInFlight || model.quitting)
-                .help(model.isOn ? "Переключить VPN на этот сервер" : "Включить VPN через этот сервер")
+                .help(model.isOn ? "Switch the VPN to this server" : "Turn on VPN via this server")
         }
     }
 
     private var moreMenu: some View {
         Menu {
             if setUp && !inUse {
-                Button("Подключиться", systemImage: "power") { model.connect(to: server.id) }
+                Button("Connect", systemImage: "power") { model.connect(to: server.id) }
                     .disabled(model.vpnActionInFlight)
             }
             if !isDefault {
-                Button("Сделать основным", systemImage: "star") { onDefault() }
+                Button("Make default", systemImage: "star") { onDefault() }
             }
-            Button("Изменить…", systemImage: "pencil") { model.setupRequest = SetupRequest(mode: .edit, server: server) }
-            Button("Настроить заново", systemImage: "key") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
+            Button("Edit…", systemImage: "pencil") { model.setupRequest = SetupRequest(mode: .edit, server: server) }
+            Button("Set up again", systemImage: "key") { model.setupRequest = SetupRequest(mode: .resetup, server: server) }
             Divider()
-            Button("Удалить…", systemImage: "trash", role: .destructive) { onDelete() }
+            Button("Remove…", systemImage: "trash", role: .destructive) { onDelete() }
                 .disabled(model.endpointLocked(server.id))
         } label: {
             Image(systemName: "ellipsis")
@@ -235,6 +235,6 @@ struct ServerRow: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(model.endpointLocked(server.id) ? "Ещё… (удалить сервер в работе нельзя, пока VPN включён)" : "Ещё…")
+        .help(model.endpointLocked(server.id) ? "More… (can't remove the server in use while the VPN is on)" : "More…")
     }
 }
