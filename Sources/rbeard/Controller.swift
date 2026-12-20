@@ -36,6 +36,10 @@ final class Controller {
     private var deadSince: Double?        // Clock.awake() when the tunnel stopped working
     private var deadSinceWall: Date?
     private var failStreak = 0
+    /// When each SSH connection was first seen down (one slow health check
+    /// must not flip the status: only ≥ proxyDownGrace seconds count).
+    private var proxyDownSince: [String: Double] = [:]
+    private let proxyDownGrace = 30.0
     private var wasConnected = false      // this session reached "connected" at least once
     private var disruption: (start: Date, reason: String)?
     private var configError: String?      // tunnel can't start; shown as the error
@@ -146,7 +150,7 @@ final class Controller {
         Store.desiredOn = true
         st.desiredOn = true
         wasConnected = false
-        failStreak = 0
+        failStreak = 0; proxyDownSince = [:]
         disruption = nil
         sessionBase = (0, 0)
         lastTotals = nil
@@ -174,7 +178,7 @@ final class Controller {
         lastTotals = nil
         st.uploadBytesPerSec = 0; st.downloadBytesPerSec = 0
         deadSince = nil; deadSinceWall = nil
-        failStreak = 0
+        failStreak = 0; proxyDownSince = [:]
         if let e = mihomo.start() { configError = e; setPhase(.error, e); return }
         if st.phase != .error || Clock.awake() < graceUntil { setPhase(.connecting, "Connecting to \(serverLabel)…") }
     }
@@ -340,6 +344,10 @@ final class Controller {
         let bulk = pool.proxies.filter { $0.group == .bulk }
         let rt = pool.proxies.filter { $0.group == .realtime }
         let healthy = bulk.filter { $0.state == .up }.count
+        for p in pool.proxies {
+            if p.state == .down { proxyDownSince[p.name] = proxyDownSince[p.name] ?? now } else { proxyDownSince[p.name] = nil }
+        }
+        func confirmedDown(_ p: ProxyInfo) -> Bool { proxyDownSince[p.name].map { now - $0 >= proxyDownGrace } ?? false }
         let probeOK = healthy > 0 && latency != nil
         failStreak = probeOK ? 0 : failStreak + 1
         let wasUp = st.phase == .connected || st.phase == .degraded
@@ -350,9 +358,10 @@ final class Controller {
             setPhase(.error, "Kill switch is not active\(killSwitchError.map { ": \($0)" } ?? "") — traffic could bypass the tunnel")
         } else if up {
             // One failed probe is not worth a status change; two are.
-            let rtUp = rt.filter { $0.state != .down }.count
+            let rtUp = rt.filter { !confirmedDown($0) }.count
+            let bulkUp = bulk.filter { !confirmedDown($0) }.count
             var why: [String] = []
-            if healthy < bulk.count { why.append("\(healthy) of \(bulk.count) SSH connections up") }
+            if bulkUp < bulk.count { why.append("\(bulkUp) of \(bulk.count) SSH connections up") }
             if rtUp < rt.count { why.append("\(rtUp) of \(rt.count) call connections up") }
             if failStreak >= 2 { why.append("test requests through the tunnel are failing") }
             setPhase(why.isEmpty ? .connected : .degraded,
