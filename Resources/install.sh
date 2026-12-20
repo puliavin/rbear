@@ -58,8 +58,12 @@ rollback() {
         cp -p "$BACKUP/$LABEL.plist" "$PLIST"
         launchctl bootstrap system "$PLIST" 2>/dev/null && { echo "install: restored the previous VPN service" >&2; exit 1; }
     fi
-    "$DIR/rbear-off" >/dev/null 2>&1
-    echo "install: turned the VPN off, direct internet restored" >&2
+    # Fail closed: never open direct internet behind the user's back. If the
+    # VPN was on, its kill switch stays loaded and blocks traffic until the
+    # user chooses "Emergency VPN off" (sudo rbear-off).
+    if [ "$(cat "$STATE/desired" 2>/dev/null)" = on ]; then
+        echo "install: the VPN service is not running; the kill switch still blocks the internet (nothing leaks). For direct internet run: sudo rbear-off" >&2
+    fi
     exit 1
 }
 
