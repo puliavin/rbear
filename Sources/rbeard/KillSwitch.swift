@@ -140,25 +140,46 @@ enum KillSwitch {
     }
 
     /// Real test, not a rule-text check: a TCP connection bound to the physical
-    /// interface must be refused at once. Returns true if traffic could escape.
-    static func directEgressPossible() -> Bool {
-        guard let iface = Probes.defaultInterface(), !iface.hasPrefix("utun") else { return false }
-        let idx = if_nametoindex(iface)
+    /// interface must be refused at once, over IPv4 and over IPv6 (the Mac may
+    /// have native IPv6 next to the tunnel). True = traffic could escape.
+    static func directEgressPossible() -> Bool { let e = directEgress(); return e.v4 || e.v6 }
+
+    static func directEgress() -> (v4: Bool, v6: Bool) {
+        let v4If = Probes.defaultInterface()
+        let v6If = Probes.defaultInterface(ipv6: true) ?? v4If
+        return (v4If.map { probe(AF_INET, iface: $0, ip: "1.1.1.1") } ?? false,
+                v6If.map { probe(AF_INET6, iface: $0, ip: "2606:4700:4700::1111") } ?? false)
+    }
+
+    private static func probe(_ family: Int32, iface: String, ip: String) -> Bool {
+        guard !iface.hasPrefix("utun") else { return false }
+        var idx = if_nametoindex(iface)
         guard idx != 0 else { return false }
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        let fd = socket(family, SOCK_STREAM, 0)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        var i = idx
-        setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &i, socklen_t(MemoryLayout<UInt32>.size))
+        let isV6 = family == AF_INET6
+        setsockopt(fd, isV6 ? IPPROTO_IPV6 : IPPROTO_IP, isV6 ? IPV6_BOUND_IF : IP_BOUND_IF,
+                   &idx, socklen_t(MemoryLayout<UInt32>.size))
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = in_port_t(443).bigEndian
-        inet_pton(AF_INET, "1.1.1.1", &addr.sin_addr)
-        let rc = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        let rc: Int32
+        if isV6 {
+            var a = sockaddr_in6()
+            a.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            a.sin6_family = sa_family_t(AF_INET6)
+            a.sin6_port = in_port_t(443).bigEndian
+            inet_pton(AF_INET6, ip, &a.sin6_addr)
+            rc = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+        } else {
+            var a = sockaddr_in()
+            a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            a.sin_family = sa_family_t(AF_INET)
+            a.sin_port = in_port_t(443).bigEndian
+            inet_pton(AF_INET, ip, &a.sin_addr)
+            rc = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        }
         if rc == 0 { return true }
-        guard errno == EINPROGRESS else { return false }      // refused / unreachable at once = blocked
+        guard errno == EINPROGRESS else { return false }      // refused / no route at once = blocked (or no IPv6)
         var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
         guard poll(&pfd, 1, 2000) > 0 else { return false }   // no answer = blocked (or no network)
         var err: Int32 = 0

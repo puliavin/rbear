@@ -56,9 +56,9 @@ enum Probes {
     }
 
     /// The physical interface carrying the default route (from SystemConfiguration).
-    static func defaultInterface() -> String? {
+    static func defaultInterface(ipv6: Bool = false) -> String? {
         guard let store = SCDynamicStoreCreate(nil, "rbeard" as CFString, nil, nil),
-              let g = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any] else { return nil }
+              let g = SCDynamicStoreCopyValue(store, "State:/Network/Global/\(ipv6 ? "IPv6" : "IPv4")" as CFString) as? [String: Any] else { return nil }
         return g["PrimaryInterface"] as? String
     }
 
@@ -151,10 +151,12 @@ enum Probes {
             return .init(service: name, ip: ip, ok: ip == expected, error: nil)
         }
         // Real kill-switch test: a connection forced onto Wi-Fi/Ethernet must fail.
-        let bypass = KillSwitch.directEgressPossible()
-        let direct = LeakCheckResult.Probe(service: "Direct connection (kill switch)", ip: bypass ? "NOT blocked" : "blocked", ok: !bypass,
-                                           error: bypass ? "traffic can leave outside the tunnel!" : nil)
-        return LeakCheckResult(date: Date(), expectedIP: expected, probes: probes + [direct])
+        let e = KillSwitch.directEgress()
+        let direct = [("IPv4", e.v4), ("IPv6", e.v6)].map { fam, bypass in
+            LeakCheckResult.Probe(service: "Direct connection \(fam) (kill switch)", ip: bypass ? "NOT blocked" : "blocked", ok: !bypass,
+                                  error: bypass ? "\(fam) traffic can leave outside the tunnel!" : nil)
+        }
+        return LeakCheckResult(date: Date(), expectedIP: expected, probes: probes + direct)
     }
 
     /// As root with the tunnel key + the given pinned host keys: can we forward TCP?

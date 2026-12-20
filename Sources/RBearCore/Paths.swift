@@ -2,7 +2,7 @@ import Foundation
 
 /// Every filesystem location and constant shared by the app and the daemon.
 public enum RB {
-    public static let version = "2.1.0"
+    public static let version = "2.1.1"
 
     /// Compares dotted versions ("2.0.10" > "2.0.9"); unknown parts count as 0.
     public static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {

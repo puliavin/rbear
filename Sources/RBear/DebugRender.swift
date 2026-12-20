@@ -231,7 +231,8 @@ enum DebugRender {
             .init(service: "Amazon", ip: ip, ok: true, error: nil),
             .init(service: "ipecho", ip: nil, ok: false, error: "timeout"),
             .init(service: "Cloudflare", ip: ip, ok: true, error: nil),
-            .init(service: "Direct connection (kill switch)", ip: "blocked", ok: true, error: nil),
+            .init(service: "Direct connection IPv4 (kill switch)", ip: "blocked", ok: true, error: nil),
+            .init(service: "Direct connection IPv6 (kill switch)", ip: "blocked", ok: true, error: nil),
         ])
         return s
     }
