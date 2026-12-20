@@ -350,9 +350,13 @@ final class Controller {
             setPhase(.error, "Kill switch is not active\(killSwitchError.map { ": \($0)" } ?? "") — traffic could bypass the tunnel")
         } else if up {
             // One failed probe is not worth a status change; two are.
-            let degraded = healthy < bulk.count || rt.contains { $0.state == .down } || failStreak >= 2
-            setPhase(degraded ? .degraded : .connected,
-                     degraded ? "Some SSH connections are down (\(healthy) of \(bulk.count) up)" : nil)
+            let rtUp = rt.filter { $0.state != .down }.count
+            var why: [String] = []
+            if healthy < bulk.count { why.append("\(healthy) of \(bulk.count) SSH connections up") }
+            if rtUp < rt.count { why.append("\(rtUp) of \(rt.count) call connections up") }
+            if failStreak >= 2 { why.append("test requests through the tunnel are failing") }
+            setPhase(why.isEmpty ? .connected : .degraded,
+                     why.isEmpty ? nil : "Tunnel works with problems: " + why.joined(separator: "; "))
             if st.connectedSince == nil { st.connectedSince = wall }
             wasConnected = true
             deadSince = nil; deadSinceWall = nil
