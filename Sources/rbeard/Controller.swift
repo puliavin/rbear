@@ -399,7 +399,7 @@ final class Controller {
         guard st.desiredOn else { return .fail("The VPN is off — log in to the Wi-Fi as usual") }
         guard st.phase != .connected, st.phase != .degraded else { return .fail("The VPN already works — no login is needed") }
         if wifiLogin == nil {
-            guard Probes.networkUp(), let iface = Probes.defaultInterface() else { return .fail("Connect to a Wi-Fi network first") }
+            guard let iface = Probes.physicalInterface() else { return .fail("Connect to a Wi-Fi network first") }
             generation += 1
             mihomo.stop()
             guard let login = WiFiLogin(interface: iface) else {
@@ -445,7 +445,7 @@ final class Controller {
         publish()
         if let e = killSwitchError { return resumeTunnel("Wi-Fi login stopped: \(e)") }
         if !login.running { return resumeTunnel("The Wi-Fi login proxy stopped") }
-        if Probes.defaultInterface() != login.interface { return resumeTunnel("The network changed during the Wi-Fi login") }
+        if Probes.physicalInterface() != login.interface { return resumeTunnel("The network changed during the Wi-Fi login") }
         if awake >= login.expires { return resumeTunnel("The Wi-Fi login took too long") }
 
         guard !tickInFlight else { return }
@@ -522,6 +522,9 @@ final class Controller {
             if deadSince == nil { deadSince = now; deadSinceWall = wall }
             if now < graceUntil || waitNetUntil != nil {
                 setPhase(.connecting, waitNetUntil != nil ? "Waiting for the network…" : "Connecting to \(serverLabel)…")
+            } else if healthy > 0, Probes.defaultInterface() == nil {
+                // The tunnel is up, but apps have no DNS until macOS accepts the Wi-Fi: restarting won't help.
+                setPhase(.connecting, "The tunnel is ready — waiting for macOS to accept this Wi-Fi (up to a minute or two)…")
             } else {
                 st.connectedSince = nil
                 let offline = !Probes.networkUp()

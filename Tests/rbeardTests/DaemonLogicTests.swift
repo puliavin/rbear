@@ -91,6 +91,11 @@ final class MihomoConfigTests: XCTestCase {
             XCTAssertTrue(yaml.contains("log-level: error"))
             XCTAssertTrue(yaml.contains("store-fake-ip: false"))
             try check(yaml, "pool \(pool)+\(rt)")
+            XCTAssertFalse(yaml.contains("interface-name"))
+            let pinned = Mihomo.configYAML(s, server: sv, hostKeys: [hostKey], interface: "en0")
+            XCTAssertEqual(pinned.components(separatedBy: "    interface-name: en0\n").count - 1, pool + rt, "every SSH connection")
+            try check(pinned.replacingOccurrences(of: RB.tunnelKey, with: key)
+                .replacingOccurrences(of: RB.mihomoSocket, with: dir.appendingPathComponent("m.sock").path), "pinned")
         }
     }
 }

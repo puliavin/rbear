@@ -53,14 +53,15 @@ final class Mihomo {
       - IP-CIDR,142.250.82.0/24,realtime,no-resolve
     """
 
-    static func configYAML(_ s: Settings, server sv: ServerProfile, hostKeys: [String]) -> String {
+    /// `interface`: send the SSH connections out through it (nil = mihomo follows the primary one).
+    static func configYAML(_ s: Settings, server sv: ServerProfile, hostKeys: [String], interface: String? = nil) -> String {
         func proxy(_ name: String) -> String {
             var y = """
               - name: \(name)
                 type: ssh
                 server: \(sv.ip)
                 port: \(sv.port)
-                username: \(sv.user)
+                username: \(sv.user)\(interface.map { "\n    interface-name: \($0)" } ?? "")
                 private-key: \(RB.tunnelKey)
                 host-key:
 
@@ -153,7 +154,9 @@ final class Mihomo {
         guard !hostKeys.isEmpty else { return "Server host keys are missing — set the server up again" }
         guard fileExists(RB.tunnelKey) else { return "The tunnel key is missing — set the server up again" }
         let new = RB.mihomoConf + ".new"
-        guard writeFile(new, Mihomo.configYAML(s, server: sv, hostKeys: hostKeys)) else { return "Could not write \(new)" }
+        // No primary interface yet (Wi-Fi right after a login page): mihomo can't find the way out itself.
+        let pin = Probes.defaultInterface() == nil ? Probes.physicalInterface() : nil
+        guard writeFile(new, Mihomo.configYAML(s, server: sv, hostKeys: hostKeys, interface: pin)) else { return "Could not write \(new)" }
         let t = sh(bin, ["-t", "-d", RB.stateDir, "-f", new])
         if !t.ok {
             try? FileManager.default.removeItem(atPath: new)

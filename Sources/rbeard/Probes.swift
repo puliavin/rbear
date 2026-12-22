@@ -62,16 +62,27 @@ enum Probes {
         return g["PrimaryInterface"] as? String
     }
 
-    /// A network is up: there is a default route and it isn't our own tunnel.
-    static func networkUp() -> Bool {
-        guard let i = defaultInterface() else { return false }
-        return i != RB.tunDevice
+    /// The interface that leads out: the primary one, else any Wi-Fi / wired one
+    /// with a router. macOS doesn't make a Wi-Fi primary until its login page is
+    /// passed (or its own check, which the kill switch blocks, times out).
+    static func physicalInterface() -> String? {
+        if let i = defaultInterface(), i != RB.tunDevice { return i }
+        guard let store = SCDynamicStoreCreate(nil, "rbeard" as CFString, nil, nil),
+              let keys = SCDynamicStoreCopyKeyList(store, "State:/Network/Service/[^/]+/IPv4" as CFString) as? [String] else { return nil }
+        return keys.compactMap { key -> String? in
+            guard let d = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],
+                  let i = d["InterfaceName"] as? String, i.hasPrefix("en"), d["Router"] is String else { return nil }
+            return i
+        }.min()
     }
+
+    /// Connected to some network (which may still want a login).
+    static func networkUp() -> Bool { physicalInterface() != nil }
 
     /// ICMP RTT to the server via the physical interface (outside the tunnel).
     static func ping(_ ip: String) -> Double? {
         var args = ["-c", "1", "-t", "2", "-q"]
-        if let iface = defaultInterface(), !iface.hasPrefix("utun") { args += ["-b", iface] }
+        if let iface = physicalInterface(), !iface.hasPrefix("utun") { args += ["-b", iface] }
         let r = sh("/sbin/ping", args + [ip], timeout: 4)
         guard let line = r.out.lines.first(where: { $0.contains("min/avg/max") }),
               let nums = line.split(separator: "=").last.map({ String($0).trimmed.split(separator: "/") }),

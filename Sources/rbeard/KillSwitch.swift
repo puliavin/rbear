@@ -156,7 +156,7 @@ enum KillSwitch {
     static func directEgressPossible() -> Bool { let e = directEgress(); return e.v4 || e.v6 }
 
     static func directEgress() -> (v4: Bool, v6: Bool) {
-        let v4If = Probes.defaultInterface()
+        let v4If = Probes.physicalInterface()
         let v6If = Probes.defaultInterface(ipv6: true) ?? v4If
         return (v4If.map { probe(AF_INET, iface: $0, ip: "1.1.1.1") } ?? false,
                 v6If.map { probe(AF_INET6, iface: $0, ip: "2606:4700:4700::1111") } ?? false)

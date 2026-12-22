@@ -58,8 +58,12 @@ final class WiFiLoginWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     /// The proxy needs a moment to start, so the first load may fail.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        guard (error as NSError).code != NSURLErrorCancelled, retries < 10,
+        guard (error as NSError).code != NSURLErrorCancelled,
               let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL else { return }
+        guard retries < 10 else {
+            webView.loadHTMLString("<body style='font:15px -apple-system;padding:40px'>The login page didn't open. Close this window and try again.</body>", baseURL: nil)
+            return
+        }
         retries += 1
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
