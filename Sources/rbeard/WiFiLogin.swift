@@ -62,7 +62,7 @@ final class WiFiLogin {
     func online() -> Bool {
         // The password goes through stdin, so it never shows up in `ps`.
         let cfg = "url = \"\(Self.checkURL)\"\nproxy = \"http://\(info.user):\(info.password)@127.0.0.1:\(info.port)\"\n"
-        return sh("/usr/bin/curl", ["-q", "-s", "-m", "4", "-K", "-"], input: cfg, timeout: 6).out.contains("<TITLE>Success</TITLE>")
+        return sh("/usr/bin/curl", ["-q", "-s", "-m", "8", "-K", "-"], input: cfg, timeout: 10).out.contains("<TITLE>Success</TITLE>")
     }
 
     /// Entry point of `rbeard --wifi-login-proxy`: drops root, then becomes mihomo.

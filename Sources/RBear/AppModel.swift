@@ -596,8 +596,8 @@ final class AppModel: ObservableObject {
             defer { vpnActionInFlight = false }
             guard let info = await perform(Request(.startWiFiLogin), timeout: 30)?.wifiLogin else { return }
             StatusBarController.shared?.closePopover()
-            WiFiLoginWindow.shared.show(info) {
-                Task { await self.perform(Request(.stopWiFiLogin), timeout: 30) }
+            WiFiLoginWindow.shared.show(info) { loggedIn in
+                Task { await self.perform(Request(.stopWiFiLogin, loggedIn: loggedIn), timeout: 30) }
             }
         }
     }

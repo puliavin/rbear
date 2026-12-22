@@ -231,7 +231,7 @@ struct WiFiLoginHint: View {
         // Ticks because "connecting for a while" passes without a status change.
         if model.helper == .ok, model.isOn, !model.isConnected, let s = model.status {
             TimelineView(.periodic(from: .now, by: 2)) { ctx in
-                if s.phase == .error || s.wifiLogin || ctx.date.timeIntervalSince(s.phaseSince) > 8 { row }
+                if s.phase == .error || s.wifiLogin || (!s.loggedInToWiFi && ctx.date.timeIntervalSince(s.phaseSince) > 8) { row }
             }
         }
     }

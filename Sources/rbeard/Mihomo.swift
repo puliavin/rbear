@@ -11,8 +11,11 @@ import RBearCore
 ///   • The controller API listens only on a Unix socket inside the root-only
 ///     state dir — no TCP port anyone could squat or talk to.
 final class Mihomo {
-    static let bulkCheckTimeoutMs = 4000
-    static let realtimeCheckTimeoutMs = 3000
+    static let bulkCheckTimeoutMs = 8000
+    static let realtimeCheckTimeoutMs = 5000
+    /// While connecting, a check includes the whole SSH handshake. On airport
+    /// Wi-Fi that alone can take 10 s; a shorter limit never lets it finish.
+    static let connectCheckTimeoutMs = 15000
 
     private(set) var process: Process?
     private let outLock = NSLock()
@@ -274,6 +277,7 @@ final class Mihomo {
         var proxies: [ProxyInfo] = []
         var callsVia: String?
         var apiReachable = false
+        var bulkUp: Bool { proxies.contains { $0.group == .bulk && $0.state == .up } }
     }
 
     /// One /proxies call → health of every SSH connection.
@@ -306,9 +310,23 @@ final class Mihomo {
     /// Runs a group's health check now instead of waiting for its interval
     /// (15–30 s), so a check that lost the race with a waking network doesn't
     /// keep a fresh tunnel in "connecting". Results land in /proxies history.
-    static func checkNow(_ group: ProxyGroup, timeoutMs: Int) {
+    private static func checkNow(_ group: ProxyGroup, timeoutMs: Int) {
         let url = RB.healthURL.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? RB.healthURL
         _ = api("/group/\(group.rawValue)/delay?url=\(url)&timeout=\(timeoutMs)", timeout: timeoutMs / 1000 + 2)
+    }
+
+    /// Makes every SSH connection connect now; returns as soon as one for general
+    /// traffic works, or when all attempts are over. The rest go on in the background.
+    static func connectAndWait() -> PoolState {
+        let checks = DispatchGroup()
+        for g in [ProxyGroup.bulk, .realtime] {
+            DispatchQueue.global().async(group: checks) { checkNow(g, timeoutMs: connectCheckTimeoutMs) }
+        }
+        while checks.wait(timeout: .now() + 0.5) == .timedOut {
+            let p = pool()
+            if p.bulkUp { return p }
+        }
+        return pool()
     }
 
     private static let iso: ISO8601DateFormatter = {

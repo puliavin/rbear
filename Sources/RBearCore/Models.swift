@@ -187,6 +187,7 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
     public var desiredOn = false
     public var locked = false               // locked on: turning off is refused until unlocked
     public var wifiLogin = false            // the Wi-Fi login window may use the network, nothing else
+    public var loggedInToWiFi = false       // that login succeeded; the tunnel is connecting
     public var phase: Phase = .off
     public var message: String?
     public var phaseSince = Date()
@@ -223,7 +224,7 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
     // decodes (missing fields take defaults), so the app can always show the
     // state and offer "Turn off" even when versions differ.
     enum CodingKeys: String, CodingKey {
-        case version, desiredOn, locked, wifiLogin, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
+        case version, desiredOn, locked, wifiLogin, loggedInToWiFi, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
              activeServerID, killSwitch, pfEnabled, dnsServices, publicIP, tunnelLatencyMs, serverPingMs, proxies,
              callsVia, openConnections, uploadBytesPerSec, downloadBytesPerSec, sessionUpload, sessionDownload,
              speedTestRunning, lastSpeedTest, leakCheckRunning, lastLeakCheck
@@ -236,6 +237,7 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
         desiredOn = v(.desiredOn, false)
         locked = v(.locked, false)
         wifiLogin = v(.wifiLogin, false)
+        loggedInToWiFi = v(.loggedInToWiFi, false)
         phase = v(.phase, .off)
         message = o(.message)
         phaseSince = v(.phaseSince, Date())

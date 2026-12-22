@@ -192,7 +192,7 @@ enum KillSwitch {
         if rc == 0 { return true }
         guard errno == EINPROGRESS else { return false }      // refused / no route at once = blocked (or no IPv6)
         var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-        guard poll(&pfd, 1, 2000) > 0 else { return false }   // no answer = blocked (or no network)
+        guard poll(&pfd, 1, 5000) > 0 else { return false }   // no answer = no network (a blocked one is refused at once)
         var err: Int32 = 0
         var len = socklen_t(MemoryLayout<Int32>.size)
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)

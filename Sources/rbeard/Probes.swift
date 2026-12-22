@@ -41,8 +41,8 @@ enum Probes {
     /// Full HTTPS round trip through the tunnel, in ms (nil = failed). Falls back
     /// to a second provider so one blocked URL can't make the tunnel look dead.
     static func tunnelLatency() -> Int? {
-        for url in [RB.healthURL, "https://cp.cloudflare.com/generate_204"] {
-            let (_, code, t, _) = get(url, timeout: 5)
+        for (url, timeout) in [(RB.healthURL, 8.0), ("https://cp.cloudflare.com/generate_204", 4.0)] {
+            let (_, code, t, _) = get(url, timeout: timeout)
             if code == 204 { return Int((t * 1000).rounded()) }
         }
         return nil
@@ -76,8 +76,27 @@ enum Probes {
         }.min()
     }
 
-    /// Connected to some network (which may still want a login).
-    static func networkUp() -> Bool { physicalInterface() != nil }
+    /// The Mac's IPv4 address on the network it is connected to (which may still
+    /// want a login); nil = no network.
+    static func networkAddress() -> String? {
+        guard let i = physicalInterface(), let store = SCDynamicStoreCreate(nil, "rbeard" as CFString, nil, nil),
+              let d = SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(i)/IPv4" as CFString) as? [String: Any] else { return nil }
+        return (d["Addresses"] as? [String])?.first
+    }
+
+    /// The address is still assigned to this Mac (connections made from it can live on).
+    static func ownsAddress(_ ip: String) -> Bool {
+        let fd = socket(AF_INET, SOCK_DGRAM, 0)
+        guard fd >= 0 else { return true }
+        defer { close(fd) }
+        var a = sockaddr_in()
+        a.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        a.sin_family = sa_family_t(AF_INET)
+        guard inet_pton(AF_INET, ip, &a.sin_addr) == 1 else { return true }
+        return withUnsafePointer(to: &a) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        } == 0
+    }
 
     /// ICMP RTT to the server via the physical interface (outside the tunnel).
     static func ping(_ ip: String) -> Double? {

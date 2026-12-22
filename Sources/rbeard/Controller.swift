@@ -37,16 +37,26 @@ final class Controller {
         st.killSwitch = killSwitchError == nil
     }
 
+    private var connectingText: String {
+        st.loggedInToWiFi ? "Wi-Fi login done. Connecting to \(serverLabel) — up to a minute on slow Wi-Fi…" : "Connecting to \(serverLabel)…"
+    }
+
+    private func noteNetwork() {
+        let a = Probes.networkAddress()
+        lastNetUp = a != nil
+        if let a { lastAddress = a }
+    }
+
     private var blockedHint: String {
         "The kill switch is blocking the internet — \(st.locked ? "open the lock and " : "")turn the VPN off to get direct internet back."
     }
 
     private let tickSeconds = 5.0
-    private let graceSeconds = 30.0       // startup grace
+    private let graceSeconds = 45.0       // startup grace (two slow connection attempts)
     private let failsBeforeDown = 3       // consecutive failed probes before "not connected"
 
     private var tickCount = 0
-    private var tickInFlight = false
+    private var probing: Int?             // generation of the probe round in flight (an older one never holds up a new one)
     private var lastAwake = Clock.awake()
     private var lastTotal = Clock.total()
     private var lastWall = Date()
@@ -68,6 +78,7 @@ final class Controller {
     private var sessionBase: (up: Int64, down: Int64) = (0, 0)   // totals of earlier mihomo runs this session
     private var nextIPCheck = 0.0         // Clock.awake()
     private var lastNetUp = true          // network seen on the previous tick
+    private var lastAddress: String?      // our address on the last network seen
     /// Woke without a network: restart mihomo when it's back, or at this time
     /// (Clock.awake()) at the latest. Starting mihomo with no default interface
     /// leaves its TUN without one ("default interface lost by monitor").
@@ -187,7 +198,8 @@ final class Controller {
         st.connectedSince = nil
         st.proxies = []; st.callsVia = nil; st.tunnelLatencyMs = nil
         restartDelay = 30; nextRestartAt = 0
-        waitNetUntil = nil; lastNetUp = Probes.networkUp()
+        waitNetUntil = nil; st.loggedInToWiFi = false
+        noteNetwork()
         syncSettingsState()
         Log.info("Turning on via \(server.displayName) (\(server.endpoint))")
 
@@ -208,7 +220,13 @@ final class Controller {
         deadSince = nil; deadSinceWall = nil
         failStreak = 0; proxyDownSince = [:]
         if let e = mihomo.start() { configError = e; setPhase(.error, e); return }
-        if st.phase != .error || Clock.awake() < graceUntil { setPhase(.connecting, "Connecting to \(serverLabel)…") }
+        if st.phase != .error || Clock.awake() < graceUntil { setPhase(.connecting, connectingText) }
+    }
+
+    /// Something changed for the better: full startup grace, no backoff.
+    private func freshStart() {
+        graceUntil = Clock.awake() + graceSeconds
+        restartDelay = 30; nextRestartAt = 0
     }
 
     /// Restart with exponential backoff (30 s → 5 min); returns false if it's too early.
@@ -286,17 +304,19 @@ final class Controller {
             endWiFiLogin()
         }
 
-        let netUp = Probes.networkUp()
-        let netCameBack = netUp && !lastNetUp
-        lastNetUp = netUp
+        let hadNet = lastNetUp, oldAddress = lastAddress
+        noteNetwork()
+        let netUp = lastNetUp
+        let netCameBack = netUp && !hadNet
+        // Another Wi-Fi: our old address is gone and every SSH connection with it.
+        let netChanged = netUp && oldAddress != nil && lastAddress != oldAddress && !Probes.ownsAddress(oldAddress!)
 
         if slept > 20 {
             Log.info("Woke from sleep (\(Int(slept)) s asleep) — reconnecting")
             history.endOutage(at: wallBeforeSleep)                 // don't stretch outages over the night
             if wasConnected { disruption = (wall, "Sleep / wake") }
             st.connectedSince = nil
-            graceUntil = awake + graceSeconds
-            restartDelay = 30; nextRestartAt = 0
+            freshStart()
             if netUp {
                 waitNetUntil = nil
                 _ = restartWithBackoff("Wake")
@@ -307,16 +327,14 @@ final class Controller {
             }
         } else if let until = waitNetUntil, netUp || awake >= until {
             waitNetUntil = nil
-            graceUntil = awake + graceSeconds
-            restartDelay = 30; nextRestartAt = 0
+            freshStart()
             _ = restartWithBackoff(netUp ? "Network is up after wake" : "Still no network \(Int(wakeNetWait)) s after wake")
-        } else if waitNetUntil == nil, netCameBack, mihomo.running, configError == nil,
-                  st.phase != .connected, st.phase != .degraded {
-            // The tunnel is down and the network just returned: reconnect now,
-            // not after the watchdog's backoff.
-            graceUntil = awake + graceSeconds
-            restartDelay = 30; nextRestartAt = 0
-            _ = restartWithBackoff("Network is back")
+        } else if waitNetUntil == nil, mihomo.running, configError == nil,
+                  netChanged || (netCameBack && st.phase != .connected && st.phase != .degraded) {
+            // Reconnect now instead of waiting for the checks to fail and the watchdog's backoff.
+            if wasConnected, disruption == nil { disruption = (wall, "Network changed") }
+            freshStart()
+            _ = restartWithBackoff(netChanged ? "The network changed" : "Network is back")
         } else if waitNetUntil == nil, !mihomo.running {
             if wasConnected, disruption == nil { disruption = (wall, "mihomo stopped") }
             if restartWithBackoff("mihomo is not running"), let e = configError {
@@ -339,42 +357,41 @@ final class Controller {
         if let e = configError { setPhase(.error, e) }
         publish()
 
-        guard configError == nil, mihomo.running, !tickInFlight else { return }
-        tickInFlight = true
+        guard configError == nil, mihomo.running, probing != generation else { return }
         let gen = generation
+        probing = gen
         let server = active?.ip ?? ""
         let doPing = tickCount % 6 == 0
         let doEgress = tickCount % 6 == 3
-        // Not up yet: re-run mihomo's health checks every tick instead of
-        // waiting 15–30 s for the next scheduled one after a failed first try.
+        // Not up yet: keep connecting instead of waiting 15–30 s for mihomo's next scheduled check.
         let doCheck = st.phase != .connected && st.phase != .degraded && !st.speedTestRunning
         work.async { [weak self] in
             let lock = NSLock()
             var latency: Int?, ping: Double?, pool = Mihomo.PoolState()
             var totals: (Int, Int64, Int64)?, at = Clock.awake(), leak = false
             let g = DispatchGroup()
-            DispatchQueue.global().async(group: g) { let v = Probes.tunnelLatency(); lock.lock(); latency = v; lock.unlock() }
+            DispatchQueue.global().async(group: g) {
+                // Connecting: first let an SSH connection come up, then test the tunnel.
+                if doCheck {
+                    let p = Mihomo.connectAndWait()
+                    lock.lock(); pool = p; lock.unlock()
+                    guard p.bulkUp else { return }
+                }
+                let v = Probes.tunnelLatency(); lock.lock(); latency = v; lock.unlock()
+            }
             if doPing { DispatchQueue.global().async(group: g) { let v = Probes.ping(server); lock.lock(); ping = v; lock.unlock() } }
             if doEgress { DispatchQueue.global().async(group: g) { let v = KillSwitch.directEgressPossible(); lock.lock(); leak = v; lock.unlock() } }
-            DispatchQueue.global().async(group: g) {
-                if doCheck {
-                    let c = DispatchGroup()
-                    DispatchQueue.global().async(group: c) { Mihomo.checkNow(.bulk, timeoutMs: Mihomo.bulkCheckTimeoutMs) }
-                    DispatchQueue.global().async(group: c) { Mihomo.checkNow(.realtime, timeoutMs: Mihomo.realtimeCheckTimeoutMs) }
-                    _ = c.wait(timeout: .now() + 7)
-                }
-                let v = Mihomo.pool(); lock.lock(); pool = v; lock.unlock()
-            }
+            if !doCheck { DispatchQueue.global().async(group: g) { let v = Mihomo.pool(); lock.lock(); pool = v; lock.unlock() } }
             DispatchQueue.global().async(group: g) {
                 let v = Mihomo.totals(); let t = Clock.awake(); lock.lock(); totals = v; at = t; lock.unlock()
             }
-            let finished = g.wait(timeout: .now() + 12) == .success
+            let finished = g.wait(timeout: .now() + (doCheck ? 32 : 15)) == .success
             lock.lock()
             let r = (latency, ping, pool, totals, at, leak)
             lock.unlock()
             self?.q.async {
                 guard let self else { return }
-                self.tickInFlight = false
+                if self.probing == gen { self.probing = nil }
                 guard gen == self.generation, self.st.desiredOn else { return }
                 if r.5 {
                     Log.info("ALERT: a direct connection bypassed the tunnel — reloading the kill switch")
@@ -430,9 +447,8 @@ final class Controller {
     /// Starts the tunnel again after a Wi-Fi login.
     private func resumeTunnel(_ why: String) {
         endWiFiLogin()
-        lastNetUp = Probes.networkUp()
-        graceUntil = Clock.awake() + graceSeconds
-        restartDelay = 30; nextRestartAt = 0
+        noteNetwork()
+        freshStart()
         _ = restartWithBackoff(why)
         if let e = configError { setPhase(.error, e) }
         publish()
@@ -448,17 +464,18 @@ final class Controller {
         if Probes.physicalInterface() != login.interface { return resumeTunnel("The network changed during the Wi-Fi login") }
         if awake >= login.expires { return resumeTunnel("The Wi-Fi login took too long") }
 
-        guard !tickInFlight else { return }
-        tickInFlight = true
+        guard probing != generation else { return }
+        let gen = generation
+        probing = gen
         work.async { [weak self] in
             let leak = KillSwitch.directEgressPossible()
             let online = !leak && login.online()
             self?.q.async {
                 guard let self else { return }
-                self.tickInFlight = false
+                if self.probing == gen { self.probing = nil }
                 guard self.wifiLogin === login else { return }
                 if leak { self.resumeTunnel("ALERT: other traffic could get out during the Wi-Fi login") }
-                else if online { self.resumeTunnel("Logged in to the Wi-Fi") }
+                else if online { self.st.loggedInToWiFi = true; self.resumeTunnel("Logged in to the Wi-Fi") }
             }
         }
     }
@@ -513,6 +530,7 @@ final class Controller {
                      why.isEmpty ? nil : "Tunnel works with problems: " + why.joined(separator: "; "))
             if st.connectedSince == nil { st.connectedSince = wall }
             wasConnected = true
+            st.loggedInToWiFi = false
             deadSince = nil; deadSinceWall = nil
             disruption = nil
             restartDelay = 30; nextRestartAt = 0
@@ -521,13 +539,13 @@ final class Controller {
         } else {
             if deadSince == nil { deadSince = now; deadSinceWall = wall }
             if now < graceUntil || waitNetUntil != nil {
-                setPhase(.connecting, waitNetUntil != nil ? "Waiting for the network…" : "Connecting to \(serverLabel)…")
+                setPhase(.connecting, waitNetUntil != nil ? "Waiting for the network…" : connectingText)
             } else if healthy > 0, Probes.defaultInterface() == nil {
                 // The tunnel is up, but apps have no DNS until macOS accepts the Wi-Fi: restarting won't help.
                 setPhase(.connecting, "The tunnel is ready — waiting for macOS to accept this Wi-Fi (up to a minute or two)…")
             } else {
                 st.connectedSince = nil
-                let offline = !Probes.networkUp()
+                let offline = Probes.networkAddress() == nil
                 let reason: String
                 if offline { reason = "No network (Wi-Fi or cable is off)" }
                 else if !pool.apiReachable { reason = "mihomo is not responding" }
@@ -623,7 +641,10 @@ final class Controller {
 
         case .stopWiFiLogin:
             return q.sync {
-                if wifiLogin != nil { resumeTunnel("Wi-Fi login closed") }
+                if wifiLogin != nil {
+                    st.loggedInToWiFi = req.loggedIn == true
+                    resumeTunnel(st.loggedInToWiFi ? "Logged in to the Wi-Fi" : "Wi-Fi login closed")
+                }
                 return statusReply()
             }
 
@@ -781,8 +802,7 @@ final class Controller {
         enforce()
         configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Server not found"
         if let e = configError { setPhase(.error, e); return }
-        graceUntil = Clock.awake() + graceSeconds
-        restartDelay = 30; nextRestartAt = 0
+        freshStart()
         mihomo.stop()
         startMihomo()
     }

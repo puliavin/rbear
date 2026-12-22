@@ -19,13 +19,14 @@ public struct Request: Codable, Sendable {
     public var rangeSeconds: Double?    // history
     public var lines: Int?              // logs
     public var locked: Bool?            // setLock
+    public var loggedIn: Bool?          // stopWiFiLogin: the login succeeded
 
     public init(_ cmd: Command, settings: Settings? = nil, server: ServerProfile? = nil, serverID: String? = nil,
                 hostKeys: [String]? = nil, rangeSeconds: Double? = nil, lines: Int? = nil,
-                locked: Bool? = nil) {
+                locked: Bool? = nil, loggedIn: Bool? = nil) {
         self.cmd = cmd; self.settings = settings; self.server = server; self.serverID = serverID
         self.hostKeys = hostKeys
-        self.rangeSeconds = rangeSeconds; self.lines = lines; self.locked = locked
+        self.rangeSeconds = rangeSeconds; self.lines = lines; self.locked = locked; self.loggedIn = loggedIn
     }
 }
 
