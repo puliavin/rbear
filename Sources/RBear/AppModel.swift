@@ -178,6 +178,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var helper: HelperState = .unknown
     @Published var errorMessage: String?
     @Published private(set) var vpnActionInFlight = false
+    @Published private(set) var lockActionInFlight = false
     @Published private(set) var installingHelper = false
     @Published var selectedTab: DashTab = .overview
     /// Starting setup or adding a server cancels the launch auto-connect.
@@ -241,10 +242,25 @@ final class AppModel: ObservableObject {
     /// different version whose status still decoded).
     var hasLiveStatus: Bool { status != nil && (helper == .ok || helper.isVersionMismatch) }
 
+    /// Locked on: the VPN can't be turned off until the lock is opened.
+    var isLocked: Bool { isOn && (status?.locked ?? false) }
+
+    /// Tooltip of the power controls.
+    var powerHint: String {
+        if isLocked { return "Open the lock to turn the VPN off" }
+        return isOn ? "Turn off VPN" : "Turn on VPN"
+    }
+
+    /// Closing the lock needs a working tunnel; opening it is always possible.
+    var canToggleLock: Bool {
+        guard !vpnActionInFlight, !lockActionInFlight, !quitting, hasLiveStatus else { return false }
+        return isLocked || (helper == .ok && isOn && isConnected)
+    }
+
     /// Turning on needs a matching service and at least one set-up server;
-    /// turning off works with any service that still answers.
+    /// turning off works with any service that still answers, unless locked.
     var canToggleVPN: Bool {
-        guard !vpnActionInFlight, !quitting, status != nil else { return false }
+        guard !vpnActionInFlight, !lockActionInFlight, !quitting, !isLocked, status != nil else { return false }
         if helper == .ok { return isOn || !needsSetup }
         return helper.isVersionMismatch && isOn
     }
@@ -437,6 +453,8 @@ final class AppModel: ObservableObject {
         let h = HelperState(serviceVersion: s.version)
         if helper != h { helper = h }
         if h == .ok && tunnelDNSStuck { tunnelDNSStuck = false }
+        AppGuard.set(isLocked && !quitting && !readyToTerminate)
+        if !s.wifiLogin { WiFiLoginWindow.shared.close() }
         if !legacyKeyMigrated {
             legacyKeyMigrated = true
             SSHKeyPaths.migrateLegacy(serverIDs: s.settings.servers.map(\.id))
@@ -558,6 +576,32 @@ final class AppModel: ObservableObject {
 
     func toggleVPN() { setVPN(!isOn) }
 
+    /// Locks the VPN on, or opens the lock.
+    func toggleLock() {
+        guard canToggleLock else { return }
+        let on = !isLocked
+        lockActionInFlight = true
+        Task {
+            defer { lockActionInFlight = false }
+            await perform(Request(.setLock, locked: on))
+            await refresh()
+        }
+    }
+
+    /// Opens the login page of a hotel / airport Wi-Fi without lifting the block for anything else.
+    func openWiFiLogin() {
+        guard !vpnActionInFlight, !quitting else { return }
+        vpnActionInFlight = true
+        Task {
+            defer { vpnActionInFlight = false }
+            guard let info = await perform(Request(.startWiFiLogin), timeout: 30)?.wifiLogin else { return }
+            StatusBarController.shared?.closePopover()
+            WiFiLoginWindow.shared.show(info) {
+                Task { await self.perform(Request(.stopWiFiLogin), timeout: 30) }
+            }
+        }
+    }
+
     func installHelper() {
         guard !installingHelper, !quitting else { return }
         installingHelper = true
@@ -592,6 +636,8 @@ final class AppModel: ObservableObject {
             defer { emergencyRunning = false }
             do {
                 try await Helper.emergencyOff()
+                AppGuard.stop()                    // no longer locked
+                WiFiLoginWindow.shared.close()
                 dnsCheckAt = nil
                 tunnelDNSStuck = await NetCheck.tunnelDNSInUse()
                 await refresh()
@@ -634,13 +680,14 @@ final class AppModel: ObservableObject {
 
     /// Logout, restart and shutdown leave the VPN as it is (the kill switch stays
     /// fail-closed across reboots, and the service reconnects on its own). Only an
-    /// explicit Quit turns the VPN off — waiting at most ~10 s.
+    /// explicit Quit turns the VPN off — waiting at most ~10 s. While the VPN is
+    /// locked on, Quit only closes the app; the service keeps the VPN up.
     func shouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         if readyToTerminate { return .terminateNow }
         guard !quitting else { return .terminateLater }
         pendingLaunchConnect = false
         pollTask?.cancel()
-        if Self.isSessionEnding() {
+        if Self.isSessionEnding() || (isLocked && !lockActionInFlight) {
             readyToTerminate = true
             return .terminateNow
         }
@@ -649,11 +696,11 @@ final class AppModel: ObservableObject {
         Task {
             // Let an in-flight connect/disconnect finish first, so it can't undo the disconnect.
             let deadline = Date().addingTimeInterval(4)
-            while vpnActionInFlight && Date() < deadline {
+            while (vpnActionInFlight || lockActionInFlight) && Date() < deadline {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
-            // Best effort: if the helper is missing this fails fast. The service
-            // finishes turning off even if we stop waiting.
+            // Best effort: if the helper is missing this fails fast; while locked it
+            // refuses. The service finishes turning off even if we stop waiting.
             _ = try? await Daemon.send(Request(.disconnect), timeout: 6)
             readyToTerminate = true
             app.reply(toApplicationShouldTerminate: true)

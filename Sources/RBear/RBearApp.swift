@@ -21,18 +21,19 @@ enum RBearMain {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.mainMenu = MainMenu.make()
+        app.mainMenu = MainMenu.make(appMenuDelegate: delegate)
         withExtendedLifetime(delegate) { app.run() }
     }
 }
 
 /// Minimal main menu so ⌘Q, ⌘W and copy/paste in text fields work.
 enum MainMenu {
-    static func make() -> NSMenu {
+    static func make(appMenuDelegate: NSMenuDelegate) -> NSMenu {
         let main = NSMenu()
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.delegate = appMenuDelegate      // keeps the Quit title truthful
         appMenu.addItem(withTitle: "Open Dashboard", action: #selector(AppDelegate.openDashboard(_:)), keyEquivalent: "0")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide RBear", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
@@ -64,8 +65,9 @@ enum MainMenu {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusBar: StatusBarController?
+    private var sigterm: DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // The app manages the VPN through the root helper; it must never run as root itself.
@@ -96,6 +98,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusBar = StatusBarController(model: AppModel.shared)
             AppModel.shared.start()
         }
+        // SIGTERM (logout, `make install`) is a deliberate stop, not a crash: don't re-open.
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        src.setEventHandler { MainActor.assumeIsolated { AppGuard.stop() }; exit(0) }
+        src.resume()
+        sigterm = src
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppGuard.stop() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -104,6 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated { StatusBarController.shared?.showPopover() }
         return false
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        let locked = MainActor.assumeIsolated { AppModel.shared.isLocked }
+        menu.items.first { $0.action == #selector(NSApplication.terminate(_:)) }?.title =
+            locked ? "Quit (VPN stays on)" : "Quit (turns VPN off)"
     }
 
     @objc func openDashboard(_ sender: Any?) {

@@ -44,6 +44,10 @@ enum DebugRender {
         popover("off", off, .ok)
         popover("connecting", connecting, .ok)
         popover("connected", mock(), .ok)
+        var locked = mock(); locked.locked = true
+        var lockedOffline = err; lockedOffline.locked = true; lockedOffline.message = "No network (Wi-Fi or cable is off)"
+        popover("locked", locked, .ok)
+        popover("locked-offline", lockedOffline, .ok)
         popover("degraded", degraded, .ok)
         popover("error", err, .ok)
         popover("notsetup", notSetUp, .ok)
@@ -52,8 +56,8 @@ enum DebugRender {
         popover("nopermission", nil, .noPermission)
         popover("outdated", nil, .outdated("0.9"))
         popover("outdated-on", mock(), .outdated("2.0.1"))
-        popover("newer-on", mock(), .newer("2.2.0"))
-        popover("newer-off", off, .newer("2.2.0"))
+        popover("newer-on", mock(), .newer("2.3.0"))
+        popover("newer-off", off, .newer("2.3.0"))
         popover("notrunning", nil, .notRunning)
         popover("unknown", nil, .unknown)
         popover("errmsg", mock(), .ok, error: "The VPN service didn't respond in time.")
@@ -73,7 +77,7 @@ enum DebugRender {
             snap(DashboardView(), model, CGSize(width: 1040, height: h), url, "dash-\(tab.rawValue)")
         }
         model.selectedTab = .overview
-        for (name, st) in [("off", off), ("error", err), ("degraded", degraded)] {
+        for (name, st) in [("off", off), ("locked", locked), ("error", err), ("degraded", degraded)] {
             model.debugInject(status: st, helper: .ok)
             snap(DashboardView(), model, CGSize(width: 1040, height: 760), url, "dash-overview-\(name)")
         }
@@ -88,7 +92,7 @@ enum DebugRender {
         snap(DashboardView(), model, CGSize(width: 1040, height: 720), url, "dash-emergency")
         model.debugInject(status: nil, helper: .notRunning)
         snap(DashboardView(), model, CGSize(width: 1040, height: 720), url, "dash-notrunning")
-        model.debugInject(status: mock(), helper: .newer("2.2.0"))
+        model.debugInject(status: mock(), helper: .newer("2.3.0"))
         snap(DashboardView(), model, CGSize(width: 1040, height: 760), url, "dash-newer")
         model.debugInject(status: off, helper: .ok)
         model.selectedTab = .connections

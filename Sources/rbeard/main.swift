@@ -4,6 +4,7 @@ import RBearCore
 // rbeard — the rbear helper daemon. Started only by launchd (as root) with
 // `--daemon`; the RBear app talks to it over RB.socketPath.
 
+if CommandLine.arguments.dropFirst().first == "--wifi-login-proxy" { WiFiLogin.execProxy() }   // started by the daemon
 guard CommandLine.arguments.dropFirst().first == "--daemon" else {
     FileHandle.standardError.write(Data("rbeard is the rbear helper; it is started by launchd. Use the RBear app.\n".utf8))
     exit(2)

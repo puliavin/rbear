@@ -26,6 +26,7 @@ fi
 # 1. Stop the service (launchd kills the daemon and mihomo with it) and
 #    record "off" so a later reinstall doesn't switch the VPN straight back on.
 [ -d "$STATE" ] && echo off > "$STATE/desired"
+rm -f "$STATE/locked"
 for L in $LABELS; do
     launchctl bootout "system/$L" 2>/dev/null
     rm -f "/Library/LaunchDaemons/$L.plist" 2>/dev/null
@@ -38,6 +39,8 @@ pkill -9 -f '/rbeard --daemon' 2>/dev/null
 pkill -f "mihomo -d $STATE" 2>/dev/null
 sleep 0.5
 pkill -9 -f "mihomo -d $STATE" 2>/dev/null
+pkill -9 -U 61573 2>/dev/null          # Wi-Fi login proxy
+rm -rf /var/run/rbear-wifi
 rm -f /var/run/rbear.sock /var/run/rbeard.pid "$STATE/cache.db"
 
 # 2. Remove the kill switch and release our pf reference.

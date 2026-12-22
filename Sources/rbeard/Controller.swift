@@ -23,6 +23,24 @@ final class Controller {
     private var active: ServerProfile? { (st.desiredOn ? settings.server(activeID) : nil) ?? settings.defaultServer }
     private var serverLabel: String { active?.displayName ?? "the server" }
 
+    /// What the kill switch enforces: while locked, not even the local network is allowed.
+    private var enforced: Settings { Controller.enforced(settings, locked: st.locked) }
+    static func enforced(_ s: Settings, locked: Bool) -> Settings {
+        var s = s
+        if locked { s.allowLAN = false }
+        return s
+    }
+
+    /// Applies the kill switch and publishes whether it holds.
+    private func enforce(force: Bool = false) {
+        killSwitchError = KillSwitch.ensure(enforced, wifiLogin: wifiLogin != nil, force: force)
+        st.killSwitch = killSwitchError == nil
+    }
+
+    private var blockedHint: String {
+        "The kill switch is blocking the internet — \(st.locked ? "open the lock and " : "")turn the VPN off to get direct internet back."
+    }
+
     private let tickSeconds = 5.0
     private let graceSeconds = 30.0       // startup grace
     private let failsBeforeDown = 3       // consecutive failed probes before "not connected"
@@ -49,6 +67,13 @@ final class Controller {
     private var lastTotals: (t: Double, up: Int64, down: Int64)?
     private var sessionBase: (up: Int64, down: Int64) = (0, 0)   // totals of earlier mihomo runs this session
     private var nextIPCheck = 0.0         // Clock.awake()
+    private var lastNetUp = true          // network seen on the previous tick
+    /// Woke without a network: restart mihomo when it's back, or at this time
+    /// (Clock.awake()) at the latest. Starting mihomo with no default interface
+    /// leaves its TUN without one ("default interface lost by monitor").
+    private var waitNetUntil: Double?
+    private let wakeNetWait = 60.0
+    private var wifiLogin: WiFiLogin?     // the Wi-Fi login window is open (the tunnel is stopped meanwhile)
     private var generation = 0            // bumps whenever results of older probes must be dropped
     private var settingUp = Set<String>() // server ids in completeSetup right now (never pruned)
 
@@ -62,9 +87,10 @@ final class Controller {
             settings = Store.loadSettings()
             activeID = Store.activeServerID
             st.desiredOn = Store.desiredOn
+            st.locked = st.desiredOn && Store.locked
+            if !st.desiredOn { _ = Store.setLocked(false) }        // stale: never lock a later session by itself
             if st.desiredOn {
-                killSwitchError = KillSwitch.ensure(settings, force: true)
-                st.killSwitch = killSwitchError == nil
+                enforce(force: true)
             }
             history = History()
             syncSettingsState()
@@ -73,12 +99,13 @@ final class Controller {
             publish()
         }
         q.async { [self] in
-            Log.info("rbeard \(RB.version) starting; VPN wanted \(st.desiredOn ? "on" : "off")")
+            Log.info("rbeard \(RB.version) starting; VPN wanted \(st.desiredOn ? "on" : "off")\(st.locked ? ", locked on" : "")")
             if st.desiredOn {
                 _ = turnOn(userInitiated: false, serverID: activeID)
             } else {
                 cleanupIfLeftOn()
             }
+            WiFiLogin.cleanUp()
             refreshLocalState()
             publish()
         }
@@ -92,7 +119,7 @@ final class Controller {
     /// SIGTERM: stop mihomo but leave the kill switch (fail closed while the
     /// VPN is wanted on; rbear-off cleans up when the service is removed).
     func shutdown() {
-        q.sync { mihomo.stop(); Log.info("rbeard stopping") }
+        q.sync { wifiLogin?.stop(); mihomo.stop(); Log.info("rbeard stopping") }
     }
 
     func snapshot() -> DaemonStatus { lock.lock(); defer { lock.unlock() }; return published }
@@ -136,7 +163,7 @@ final class Controller {
         else if let t = target, !Store.setupDone(t) { problem = "Server “\(t.displayName)” is not set up yet" }
         if let problem {
             if !userInitiated {
-                setPhase(.error, "\(problem). The kill switch is blocking the internet — turn the VPN off to get direct internet back.")
+                setPhase(.error, "\(problem). \(blockedHint)")
             }
             return problem
         }
@@ -145,6 +172,7 @@ final class Controller {
         if userInitiated, let e = cfg { return e }
 
         generation += 1
+        endWiFiLogin()
         activeID = server.id
         Store.activeServerID = server.id
         Store.desiredOn = true
@@ -159,11 +187,11 @@ final class Controller {
         st.connectedSince = nil
         st.proxies = []; st.callsVia = nil; st.tunnelLatencyMs = nil
         restartDelay = 30; nextRestartAt = 0
+        waitNetUntil = nil; lastNetUp = Probes.networkUp()
         syncSettingsState()
         Log.info("Turning on via \(server.displayName) (\(server.endpoint))")
 
-        killSwitchError = KillSwitch.ensure(settings, force: true)
-        st.killSwitch = killSwitchError == nil
+        enforce(force: true)
         if let e = killSwitchError { Log.info("ERROR kill switch: \(e)") }
         graceUntil = Clock.awake() + graceSeconds
         configError = cfg
@@ -198,6 +226,7 @@ final class Controller {
 
     private func turnOff() {
         generation += 1
+        endWiFiLogin()
         Store.desiredOn = false
         st.desiredOn = false
         // Order keeps the internet working throughout: open pf, give DNS back,
@@ -219,6 +248,12 @@ final class Controller {
         syncSettingsState()
         setPhase(st.setupDone ? .off : .notSetUp)
         Log.info("VPN off, direct internet restored")
+    }
+
+    /// Why the VPN can't be locked on right now (nil = it can). Only a working
+    /// tunnel may be locked, so nobody locks themselves out with a broken server.
+    static func lockProblem(desiredOn: Bool, phase: Phase) -> String? {
+        desiredOn && (phase == .connected || phase == .degraded) ? nil : "Connect the VPN first, then lock it"
     }
 
     /// VPN wanted off but something of ours is still applied (crash mid-way, old version).
@@ -246,6 +281,15 @@ final class Controller {
             return
         }
 
+        if let login = wifiLogin {
+            if slept <= 20 { tickWiFiLogin(login, awake); return }
+            endWiFiLogin()
+        }
+
+        let netUp = Probes.networkUp()
+        let netCameBack = netUp && !lastNetUp
+        lastNetUp = netUp
+
         if slept > 20 {
             Log.info("Woke from sleep (\(Int(slept)) s asleep) — reconnecting")
             history.endOutage(at: wallBeforeSleep)                 // don't stretch outages over the night
@@ -253,8 +297,27 @@ final class Controller {
             st.connectedSince = nil
             graceUntil = awake + graceSeconds
             restartDelay = 30; nextRestartAt = 0
-            _ = restartWithBackoff("Wake")
-        } else if !mihomo.running {
+            if netUp {
+                waitNetUntil = nil
+                _ = restartWithBackoff("Wake")
+            } else {
+                Log.info("Wake — waiting for the network before reconnecting")
+                waitNetUntil = awake + wakeNetWait
+                setPhase(.connecting, "Waiting for the network…")
+            }
+        } else if let until = waitNetUntil, netUp || awake >= until {
+            waitNetUntil = nil
+            graceUntil = awake + graceSeconds
+            restartDelay = 30; nextRestartAt = 0
+            _ = restartWithBackoff(netUp ? "Network is up after wake" : "Still no network \(Int(wakeNetWait)) s after wake")
+        } else if waitNetUntil == nil, netCameBack, mihomo.running, configError == nil,
+                  st.phase != .connected, st.phase != .degraded {
+            // The tunnel is down and the network just returned: reconnect now,
+            // not after the watchdog's backoff.
+            graceUntil = awake + graceSeconds
+            restartDelay = 30; nextRestartAt = 0
+            _ = restartWithBackoff("Network is back")
+        } else if waitNetUntil == nil, !mihomo.running {
             if wasConnected, disruption == nil { disruption = (wall, "mihomo stopped") }
             if restartWithBackoff("mihomo is not running"), let e = configError {
                 setPhase(.error, e)
@@ -264,10 +327,9 @@ final class Controller {
             }
         }
 
-        // The kill switch must hold whatever else happens (full check every 10 s).
-        if tickCount % 2 == 0 {
-            killSwitchError = KillSwitch.ensure(settings)
-            st.killSwitch = killSwitchError == nil
+        // The kill switch must hold whatever else happens (full check every 10 s, every 5 s while locked).
+        if tickCount % 2 == 0 || st.locked {
+            enforce()
             st.pfEnabled = st.killSwitch || KillSwitch.pfEnabled()
             if let e = killSwitchError { Log.info("ERROR kill switch: \(e)") }
         }
@@ -283,6 +345,9 @@ final class Controller {
         let server = active?.ip ?? ""
         let doPing = tickCount % 6 == 0
         let doEgress = tickCount % 6 == 3
+        // Not up yet: re-run mihomo's health checks every tick instead of
+        // waiting 15–30 s for the next scheduled one after a failed first try.
+        let doCheck = st.phase != .connected && st.phase != .degraded && !st.speedTestRunning
         work.async { [weak self] in
             let lock = NSLock()
             var latency: Int?, ping: Double?, pool = Mihomo.PoolState()
@@ -291,7 +356,15 @@ final class Controller {
             DispatchQueue.global().async(group: g) { let v = Probes.tunnelLatency(); lock.lock(); latency = v; lock.unlock() }
             if doPing { DispatchQueue.global().async(group: g) { let v = Probes.ping(server); lock.lock(); ping = v; lock.unlock() } }
             if doEgress { DispatchQueue.global().async(group: g) { let v = KillSwitch.directEgressPossible(); lock.lock(); leak = v; lock.unlock() } }
-            DispatchQueue.global().async(group: g) { let v = Mihomo.pool(); lock.lock(); pool = v; lock.unlock() }
+            DispatchQueue.global().async(group: g) {
+                if doCheck {
+                    let c = DispatchGroup()
+                    DispatchQueue.global().async(group: c) { Mihomo.checkNow(.bulk, timeoutMs: Mihomo.bulkCheckTimeoutMs) }
+                    DispatchQueue.global().async(group: c) { Mihomo.checkNow(.realtime, timeoutMs: Mihomo.realtimeCheckTimeoutMs) }
+                    _ = c.wait(timeout: .now() + 7)
+                }
+                let v = Mihomo.pool(); lock.lock(); pool = v; lock.unlock()
+            }
             DispatchQueue.global().async(group: g) {
                 let v = Mihomo.totals(); let t = Clock.awake(); lock.lock(); totals = v; at = t; lock.unlock()
             }
@@ -305,7 +378,8 @@ final class Controller {
                 guard gen == self.generation, self.st.desiredOn else { return }
                 if r.5 {
                     Log.info("ALERT: a direct connection bypassed the tunnel — reloading the kill switch")
-                    self.killSwitchError = KillSwitch.ensure(self.settings, force: true) ?? "traffic could bypass the tunnel"
+                    self.enforce(force: true)
+                    self.killSwitchError = self.killSwitchError ?? "traffic could bypass the tunnel"
                     self.st.killSwitch = false
                 }
                 // A probe round that didn't finish counts as a failure, never as "no news".
@@ -314,6 +388,77 @@ final class Controller {
                 } else {
                     self.apply(latency: nil, ping: self.st.serverPingMs, pool: Mihomo.PoolState(), totals: nil, at: Clock.awake())
                 }
+            }
+        }
+    }
+
+    // MARK: Wi-Fi login (captive portal)
+
+    /// Stops the tunnel and lets only the login window out. The kill switch stays up.
+    private func startWiFiLogin() -> Reply {
+        guard st.desiredOn else { return .fail("The VPN is off — log in to the Wi-Fi as usual") }
+        guard st.phase != .connected, st.phase != .degraded else { return .fail("The VPN already works — no login is needed") }
+        if wifiLogin == nil {
+            guard Probes.networkUp(), let iface = Probes.defaultInterface() else { return .fail("Connect to a Wi-Fi network first") }
+            generation += 1
+            mihomo.stop()
+            guard let login = WiFiLogin(interface: iface) else {
+                resumeTunnel("The Wi-Fi login could not start")
+                return .fail("Could not open the Wi-Fi login page")
+            }
+            wifiLogin = login
+            st.wifiLogin = true
+            waitNetUntil = nil
+            enforce()
+            Log.info("Wi-Fi login started on \(iface): only the login window may use the network")
+            setPhase(.connecting, "Log in to the Wi-Fi in the login window. Everything else stays blocked.")
+        }
+        publish()
+        var r = statusReply(); r.wifiLogin = wifiLogin?.info; return r
+    }
+
+    /// Closes the opening for the login window. Doesn't touch the tunnel.
+    private func endWiFiLogin() {
+        guard let login = wifiLogin else { return }
+        login.stop()
+        wifiLogin = nil
+        st.wifiLogin = false
+        enforce()
+        Log.info("Wi-Fi login ended")
+    }
+
+    /// Starts the tunnel again after a Wi-Fi login.
+    private func resumeTunnel(_ why: String) {
+        endWiFiLogin()
+        lastNetUp = Probes.networkUp()
+        graceUntil = Clock.awake() + graceSeconds
+        restartDelay = 30; nextRestartAt = 0
+        _ = restartWithBackoff(why)
+        if let e = configError { setPhase(.error, e) }
+        publish()
+    }
+
+    private func tickWiFiLogin(_ login: WiFiLogin, _ awake: Double) {
+        enforce()
+        if tickCount % 3 == 0 { DNS.redirect() }
+        if tickCount % 2 == 0 { recordSample() }
+        publish()
+        if let e = killSwitchError { return resumeTunnel("Wi-Fi login stopped: \(e)") }
+        if !login.running { return resumeTunnel("The Wi-Fi login proxy stopped") }
+        if Probes.defaultInterface() != login.interface { return resumeTunnel("The network changed during the Wi-Fi login") }
+        if awake >= login.expires { return resumeTunnel("The Wi-Fi login took too long") }
+
+        guard !tickInFlight else { return }
+        tickInFlight = true
+        work.async { [weak self] in
+            let leak = KillSwitch.directEgressPossible()
+            let online = !leak && login.online()
+            self?.q.async {
+                guard let self else { return }
+                self.tickInFlight = false
+                guard self.wifiLogin === login else { return }
+                if leak { self.resumeTunnel("ALERT: other traffic could get out during the Wi-Fi login") }
+                else if online { self.resumeTunnel("Logged in to the Wi-Fi") }
             }
         }
     }
@@ -375,16 +520,16 @@ final class Controller {
             refreshPublicIP(now)
         } else {
             if deadSince == nil { deadSince = now; deadSinceWall = wall }
-            if now < graceUntil {
-                setPhase(.connecting, "Connecting to \(serverLabel)…")
+            if now < graceUntil || waitNetUntil != nil {
+                setPhase(.connecting, waitNetUntil != nil ? "Waiting for the network…" : "Connecting to \(serverLabel)…")
             } else {
                 st.connectedSince = nil
-                let offline = Probes.defaultInterface() == nil
+                let offline = !Probes.networkUp()
                 let reason: String
                 if offline { reason = "No network (Wi-Fi or cable is off)" }
                 else if !pool.apiReachable { reason = "mihomo is not responding" }
                 else { reason = healthy == 0 ? "No connection to the server" : "The tunnel does not pass traffic" }
-                setPhase(.error, "\(reason) (\(serverLabel)). The kill switch is blocking the internet — turn the VPN off to get direct internet back.")
+                setPhase(.error, "\(reason) (\(serverLabel)). \(blockedHint)")
                 if wasConnected {
                     history.beginOutage(disruption?.reason ?? reason, start: disruption?.start ?? deadSinceWall ?? wall)
                 }
@@ -444,7 +589,38 @@ final class Controller {
 
         case .disconnect:
             return q.sync {
+                // Enforced here, not only in the app: no client can open direct internet while locked.
+                if st.locked { return .fail("The VPN is locked on — open the lock first") }
                 turnOff(); refreshLocalState(); publish()
+                return statusReply()
+            }
+
+        case .setLock:
+            guard let on = req.locked else { return .fail("The lock state is missing") }
+            return q.sync {
+                guard on != st.locked else { return statusReply() }
+                if on, let e = Controller.lockProblem(desiredOn: st.desiredOn, phase: st.phase) { return .fail(e) }
+                guard Store.setLocked(on) else { return .fail("Could not save the lock (is the disk full?)") }
+                st.locked = on
+                enforce()       // stricter rules when locked, the normal ones back when not
+                if on, let e = killSwitchError {
+                    _ = Store.setLocked(false); st.locked = false
+                    enforce()
+                    publish()
+                    return .fail("Could not lock: \(e)")
+                }
+                if on { KillSwitch.dropLANStates() }
+                Log.info(on ? "VPN locked on" : "VPN unlocked")
+                publish()
+                return statusReply()
+            }
+
+        case .startWiFiLogin:
+            return q.sync { startWiFiLogin() }
+
+        case .stopWiFiLogin:
+            return q.sync {
+                if wifiLogin != nil { resumeTunnel("Wi-Fi login closed") }
                 return statusReply()
             }
 
@@ -519,8 +695,7 @@ final class Controller {
                     if tunnelChanged {
                         applyWhileOn()
                     } else {
-                        killSwitchError = KillSwitch.ensure(settings)   // server list or LAN rule changed
-                        st.killSwitch = killSwitchError == nil
+                        enforce()   // server list or LAN rule changed
                     }
                 } else {
                     setPhase(st.setupDone ? .off : .notSetUp)
@@ -586,8 +761,7 @@ final class Controller {
                     if sv.id == activeID {
                         applyWhileOn()
                     } else {
-                        killSwitchError = KillSwitch.ensure(settings)   // allow the new server
-                        st.killSwitch = killSwitchError == nil
+                        enforce()   // allow the new server
                     }
                 } else {
                     setPhase(st.setupDone ? .off : .notSetUp)
@@ -600,8 +774,8 @@ final class Controller {
 
     /// New tunnel settings for the same server while on: reload rules and restart mihomo.
     private func applyWhileOn() {
-        killSwitchError = KillSwitch.ensure(settings)
-        st.killSwitch = killSwitchError == nil
+        endWiFiLogin()
+        enforce()
         configError = active.map { mihomo.writeConfig(settings, server: $0) } ?? "Server not found"
         if let e = configError { setPhase(.error, e); return }
         graceUntil = Clock.awake() + graceSeconds

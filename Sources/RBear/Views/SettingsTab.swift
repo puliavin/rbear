@@ -67,6 +67,10 @@ struct SettingsTab: View {
                     Spacer(minLength: 0)
                     Toggle("Allow local network access", isOn: $draft.allowLAN).bearSwitch().labelsHidden()
                 }
+                if model.isLocked && draft.allowLAN {
+                    Label("Blocked while the VPN is locked on", systemImage: "lock.fill")
+                        .font(.r(12)).foregroundStyle(BP.ink2)
+                }
                 if poolsChanged && model.isOn {
                     Label("Applies now — the VPN reconnects for a few seconds", systemImage: "arrow.triangle.2.circlepath")
                         .font(.r(12)).foregroundStyle(BP.honeyInk)

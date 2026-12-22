@@ -2,7 +2,7 @@ import Foundation
 
 /// Every filesystem location and constant shared by the app and the daemon.
 public enum RB {
-    public static let version = "2.1.3"
+    public static let version = "2.2.0"
 
     /// Compares dotted versions ("2.0.10" > "2.0.9"); unknown parts count as 0.
     public static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
@@ -26,6 +26,7 @@ public enum RB {
     public static let stateDir = "/var/db/rbear"
     public static let settingsFile = "\(stateDir)/settings.json"
     public static let desiredFile = "\(stateDir)/desired"        // "on" / "off"
+    public static let lockedFile = "\(stateDir)/locked"          // exists = the VPN is locked on
     public static let tunnelKey = "\(stateDir)/id_ed25519"       // one key, installed on every server
     public static let serversDir = "\(stateDir)/servers"         // per server: host_keys, known_hosts, setup
     public static func serverDir(_ id: String) -> String { "\(serversDir)/\(id)" }

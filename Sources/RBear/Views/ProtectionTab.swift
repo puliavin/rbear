@@ -36,7 +36,7 @@ struct ProtectionTab: View {
                     Text(s.killSwitch ? "On — traffic outside the tunnel is blocked" : "Off — traffic goes direct")
                         .font(.r(16, .medium))
                         .foregroundStyle(s.killSwitch ? BP.forestInk : BP.ink)
-                    Text("When the VPN is on, pf rules only let through the tunnel, SSH to the server, DHCP\(s.settings.allowLAN ? " and your local network" : ""). If the tunnel drops, the internet is blocked instead of going around it.")
+                    Text("When the VPN is on, pf rules only let through the tunnel, SSH to the server, DHCP\(s.settings.allowLAN && !s.locked ? " and your local network" : ""). If the tunnel drops, the internet is blocked instead of going around it.")
                         .font(.r(13)).foregroundStyle(BP.ink2).lineSpacing(1.5)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -44,7 +44,7 @@ struct ProtectionTab: View {
             HStack(spacing: 10) {
                 flag("rbear rules (anchor \(RB.anchor))", s.killSwitch)
                 flag("Packet filter (pf)", s.pfEnabled)
-                flag("Local network", s.settings.allowLAN, onText: "allowed", offText: "blocked")
+                flag("Local network", s.settings.allowLAN && !s.locked, onText: "allowed", offText: "blocked")
             }
         }
     }

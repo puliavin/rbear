@@ -171,7 +171,7 @@ struct DashboardView: View {
         }
         .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 8)
         .bearCard(radius: 18)
-        .help(model.isOn ? "Turn off VPN" : "Turn on VPN")
+        .help(model.powerHint)
     }
 }
 

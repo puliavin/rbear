@@ -4,6 +4,8 @@ import Foundation
 public struct Request: Codable, Sendable {
     public enum Command: String, Codable, Sendable {
         case status, connect, disconnect, history, connections, logs
+        case setLock               // locked: while locked on, disconnect is refused
+        case startWiFiLogin, stopWiFiLogin   // -> wifiLogin: how the login window gets out
         case speedTest, leakCheck
         case saveSettings          // settings (server list, default, pools, LAN)
         case prepareSetup          // -> publicKey (creates the tunnel key if needed)
@@ -16,12 +18,14 @@ public struct Request: Codable, Sendable {
     public var hostKeys: [String]?      // "type base64" lines
     public var rangeSeconds: Double?    // history
     public var lines: Int?              // logs
+    public var locked: Bool?            // setLock
 
     public init(_ cmd: Command, settings: Settings? = nil, server: ServerProfile? = nil, serverID: String? = nil,
-                hostKeys: [String]? = nil, rangeSeconds: Double? = nil, lines: Int? = nil) {
+                hostKeys: [String]? = nil, rangeSeconds: Double? = nil, lines: Int? = nil,
+                locked: Bool? = nil) {
         self.cmd = cmd; self.settings = settings; self.server = server; self.serverID = serverID
         self.hostKeys = hostKeys
-        self.rangeSeconds = rangeSeconds; self.lines = lines
+        self.rangeSeconds = rangeSeconds; self.lines = lines; self.locked = locked
     }
 }
 
@@ -33,9 +37,21 @@ public struct Reply: Codable, Sendable {
     public var connections: [ConnectionInfo]?
     public var logs: [String]?
     public var publicKey: String?
+    public var wifiLogin: WiFiLoginInfo?
 
     public init(ok: Bool = true, error: String? = nil) { self.ok = ok; self.error = error }
     public static func fail(_ e: String) -> Reply { Reply(ok: false, error: e) }
+}
+
+/// How the app's Wi-Fi login window reaches the network: a proxy on 127.0.0.1.
+public struct WiFiLoginInfo: Codable, Sendable {
+    public var url: String
+    public var port: Int
+    public var user: String
+    public var password: String
+    public init(url: String, port: Int, user: String, password: String) {
+        self.url = url; self.port = port; self.user = user; self.password = password
+    }
 }
 
 public enum IPCError: Error, LocalizedError {

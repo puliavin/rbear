@@ -178,6 +178,83 @@ struct EmergencyBanner: View {
     }
 }
 
+/// Round padlock next to the power button. Closed: the VPN is locked on — it
+/// can't be turned off and nothing leaves the Mac outside the tunnel.
+struct LockButton: View {
+    @EnvironmentObject var model: AppModel
+    var size: CGFloat
+    @State private var hover = false
+
+    var body: some View {
+        let locked = model.isLocked, enabled = model.canToggleLock
+        Button { model.toggleLock() } label: {
+            Group {
+                if model.lockActionInFlight {
+                    Spinner(tint: locked ? .white : BP.ink2)
+                } else {
+                    Image(systemName: locked ? "lock.fill" : "lock.open.fill")
+                        .font(.system(size: size * 0.37, weight: .semibold))
+                        .foregroundStyle(locked ? Color.white : BP.ink2)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+            }
+            .frame(width: size, height: size)
+            .background(Circle().fill(locked ? BP.forest : BP.well))
+            .overlay(Circle().fill(Color.white.opacity(hover && enabled ? 0.12 : 0)))
+            .shadow(color: locked ? BP.forest.opacity(0.35) : .clear, radius: 6, y: 2)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled || model.lockActionInFlight ? 1 : 0.5)
+        .onHover { hover = $0 }
+        .animation(Motion.spring, value: locked)
+        .animation(Motion.soft, value: hover)
+        .help(hint)
+        .accessibilityLabel("Always-on lock")
+        .accessibilityValue(locked ? "locked" : "unlocked")
+        .accessibilityHint(hint)
+    }
+
+    private var hint: String {
+        if model.isLocked { return "Locked: the VPN stays on and the internet is blocked without it. Click to unlock." }
+        if model.isOn && model.isConnected { return "Lock the VPN on: it can't be turned off, and nothing gets out except through the tunnel (local network included)" }
+        return "Connect the VPN first, then you can lock it on"
+    }
+}
+
+/// Shown when the tunnel doesn't come up: the Wi-Fi may be waiting for a login.
+struct WiFiLoginHint: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        // Ticks because "connecting for a while" passes without a status change.
+        if model.helper == .ok, model.isOn, !model.isConnected, let s = model.status {
+            TimelineView(.periodic(from: .now, by: 2)) { ctx in
+                if s.phase == .error || s.wifiLogin || ctx.date.timeIntervalSince(s.phaseSince) > 8 { row }
+            }
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi").font(.system(size: 13, weight: .semibold)).foregroundStyle(BP.sky)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Wi-Fi with a login page?").font(.r(13, .medium)).foregroundStyle(BP.ink)
+                Text("Only the login window gets out. Everything else stays blocked.")
+                    .font(.r(12)).foregroundStyle(BP.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button("Log in…") { model.openWiFiLogin() }
+                .buttonStyle(SoftButtonStyle(tint: BP.ink))
+                .disabled(model.vpnActionInFlight || model.quitting)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .tintedCard(BP.sky, radius: 16)
+    }
+}
+
 struct ErrorBanner: View {
     var text: String
     /// nil hides the close button.

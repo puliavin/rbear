@@ -8,6 +8,7 @@ import RBearCore
 ///     when the tunnel restarts);
 ///   • SSH to the user's set-up servers (all of them, so switching needs no gap);
 ///   • DHCP to the local network only;
+///   • while a Wi-Fi login page is open: the login proxy's own uid (see WiFiLogin);
 ///   • optionally the subnets the Mac is actually attached to (not all private
 ///     ranges), plus link-local multicast for AirDrop/Bonjour.
 /// DNS (53) and DNS-over-TLS (853) are refused everywhere except the tunnel.
@@ -45,7 +46,7 @@ enum KillSwitch {
     }
 
     /// `servers`: the servers SSH may reach directly (default: the set-up ones).
-    static func rules(_ s: Settings, servers allowed: [ServerProfile]? = nil, subnets: [String]? = nil) -> String {
+    static func rules(_ s: Settings, servers allowed: [ServerProfile]? = nil, wifiLogin: Bool = false, subnets: [String]? = nil) -> String {
         let tun = RB.tunDevice
         let servers = (allowed ?? s.servers.filter { Store.setupDone($0) }).filter { $0.validationError() == nil }
         let local = subnets ?? attachedSubnets()
@@ -59,6 +60,10 @@ enum KillSwitch {
         for sv in servers {
             r += "pass out quick on ! \(tun) proto tcp from any to \(sv.ip) port \(sv.port) flags any keep state (if-bound)\n"
             r += "pass out quick on ! \(tun) proto icmp from any to \(sv.ip) keep state (if-bound)\n"
+        }
+        if wifiLogin {
+            r += "pass out quick on ! \(tun) inet proto tcp from any to any user \(WiFiLogin.uid) flags any keep state (if-bound)\n"
+            r += "pass out quick on ! \(tun) inet proto udp from any to any port 53 user \(WiFiLogin.uid) keep state (if-bound)\n"
         }
         r += """
         pass out quick on ! \(tun) proto udp from any port 68 to { \(dhcpTo) } port 67 keep state
@@ -92,14 +97,13 @@ enum KillSwitch {
 
     static func pfEnabled() -> Bool { sh(pfctl, ["-s", "info"]).out.contains("Status: Enabled") }
     static func anchorLoaded() -> Bool { !sh(pfctl, ["-a", RB.anchor, "-s", "rules"]).out.trimmed.isEmpty }
-    static func active() -> Bool { state().active }
 
     /// Makes sure the kill switch is enforced with the current rules (reloads
     /// only when the rules changed — e.g. new subnet after a Wi-Fi switch — or
     /// pf lost them). Returns nil on success, otherwise why it is not enforced.
     @discardableResult
-    static func ensure(_ s: Settings, force: Bool = false) -> String? {
-        let wanted = rules(s)
+    static func ensure(_ s: Settings, wifiLogin: Bool = false, force: Bool = false) -> String? {
+        let wanted = rules(s, wifiLogin: wifiLogin)
         var st = state()
         if !force, st.active, wanted == loadedRules { return nil }
 
@@ -127,6 +131,13 @@ enum KillSwitch {
         st = state()
         if !st.anchorReferenced { return "/etc/pf.conf has no 'anchor \"com.apple/*\"' — the kill switch cannot work" }
         return st.active ? nil : "the kill switch did not turn on"
+    }
+
+    /// Cuts local-network connections that are already open: pf keeps passing
+    /// them by their state even after the rule that allowed them is gone.
+    static func dropLANStates() {
+        for net in attachedSubnets() + ["fe80::/10"] { sh(pfctl, ["-k", net, "-k", net]) }
+        sh(pfctl, ["-k", "0.0.0.0/0", "-k", "224.0.0.0/4"])
     }
 
     static func disable() {

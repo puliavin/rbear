@@ -62,6 +62,12 @@ enum Probes {
         return g["PrimaryInterface"] as? String
     }
 
+    /// A network is up: there is a default route and it isn't our own tunnel.
+    static func networkUp() -> Bool {
+        guard let i = defaultInterface() else { return false }
+        return i != RB.tunDevice
+    }
+
     /// ICMP RTT to the server via the physical interface (outside the tunnel).
     static func ping(_ ip: String) -> Double? {
         var args = ["-c", "1", "-t", "2", "-q"]

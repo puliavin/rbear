@@ -135,6 +135,16 @@ enum Store {
         }
     }
 
+    /// The lock only means something while the VPN is wanted on.
+    static var locked: Bool { fileExists(RB.lockedFile) }
+
+    /// False if the change could not be made durable (e.g. the disk is full).
+    static func setLocked(_ on: Bool) -> Bool {
+        if on { return writeFile(RB.desiredFile, "on\n") && writeFile(RB.lockedFile, "locked\n") }
+        unlink(RB.lockedFile)
+        return !locked
+    }
+
     static var activeServerID: String? {
         get { (readFile(RB.activeServerFile) ?? "").trimmed.nilIfEmpty }
         set { _ = writeFile(RB.activeServerFile, (newValue ?? "") + "\n") }

@@ -10,6 +10,7 @@ struct OverviewTab: View {
         ScrollView {
             VStack(spacing: 18) {
                 hero
+                WiFiLoginHint()
                 if let s = model.status, model.hasLiveStatus {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
                         StatTile(title: "Public IP", value: s.publicIP ?? "—", symbol: "globe", tint: BP.teal,
@@ -93,21 +94,25 @@ struct OverviewTab: View {
                             Button(model.hasServers ? "Set up server…" : "Add server…") { model.beginSetup() }
                             .buttonStyle(PillButtonStyle(kind: .honey, height: 44))
                         } else {
-                            Button {
-                                model.toggleVPN()
-                            } label: {
-                                HStack(spacing: 8) {
-                                    if model.vpnActionInFlight {
-                                        Spinner(tint: model.isOn ? BP.ink2 : BP.onHoney)
-                                    } else {
-                                        Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                            HStack(spacing: 10) {
+                                Button {
+                                    model.toggleVPN()
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if model.vpnActionInFlight {
+                                            Spinner(tint: model.isOn ? BP.ink2 : BP.onHoney)
+                                        } else {
+                                            Image(systemName: "power").font(.system(size: 14, weight: .semibold))
+                                        }
+                                        Text(model.isOn ? "Turn off VPN" : "Turn on VPN")
                                     }
-                                    Text(model.isOn ? "Turn off VPN" : "Turn on VPN")
+                                    .frame(minWidth: 150)
                                 }
-                                .frame(minWidth: 150)
+                                .buttonStyle(PillButtonStyle(kind: model.isOn ? .calm : .honey, height: 44))
+                                .disabled(!model.canToggleVPN)
+                                .help(model.powerHint)
+                                LockButton(size: 44)
                             }
-                            .buttonStyle(PillButtonStyle(kind: model.isOn ? .calm : .honey, height: 44))
-                            .disabled(!model.canToggleVPN)
                         }
                     }
                     .padding(.top, 8)

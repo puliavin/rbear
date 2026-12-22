@@ -185,6 +185,8 @@ public struct LeakCheckResult: Codable, Sendable, Hashable {
 public struct DaemonStatus: Codable, Sendable, Equatable {
     public var version: String = RB.version
     public var desiredOn = false
+    public var locked = false               // locked on: turning off is refused until unlocked
+    public var wifiLogin = false            // the Wi-Fi login window may use the network, nothing else
     public var phase: Phase = .off
     public var message: String?
     public var phaseSince = Date()
@@ -221,7 +223,7 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
     // decodes (missing fields take defaults), so the app can always show the
     // state and offer "Turn off" even when versions differ.
     enum CodingKeys: String, CodingKey {
-        case version, desiredOn, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
+        case version, desiredOn, locked, wifiLogin, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
              activeServerID, killSwitch, pfEnabled, dnsServices, publicIP, tunnelLatencyMs, serverPingMs, proxies,
              callsVia, openConnections, uploadBytesPerSec, downloadBytesPerSec, sessionUpload, sessionDownload,
              speedTestRunning, lastSpeedTest, leakCheckRunning, lastLeakCheck
@@ -232,6 +234,8 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
         func o<T: Decodable>(_ k: CodingKeys) -> T? { (try? c.decodeIfPresent(T.self, forKey: k)) ?? nil }
         version = v(.version, "?")
         desiredOn = v(.desiredOn, false)
+        locked = v(.locked, false)
+        wifiLogin = v(.wifiLogin, false)
         phase = v(.phase, .off)
         message = o(.message)
         phaseSince = v(.phaseSince, Date())

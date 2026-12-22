@@ -11,6 +11,9 @@ import RBearCore
 ///   • The controller API listens only on a Unix socket inside the root-only
 ///     state dir — no TCP port anyone could squat or talk to.
 final class Mihomo {
+    static let bulkCheckTimeoutMs = 4000
+    static let realtimeCheckTimeoutMs = 3000
+
     private(set) var process: Process?
     private let outLock = NSLock()
     private var _lastLine = ""
@@ -120,7 +123,7 @@ final class Mihomo {
             proxies: [\(bulk.joined(separator: ","))]
             url: \(RB.healthURL)
             interval: 30
-            timeout: 4000
+            timeout: \(Mihomo.bulkCheckTimeoutMs)
             max-failed-times: 5
             lazy: false
           - name: realtime
@@ -128,7 +131,7 @@ final class Mihomo {
             proxies: [\((rt + ["bulk"]).joined(separator: ","))]
             url: \(RB.healthURL)
             interval: 15
-            timeout: 3000
+            timeout: \(Mihomo.realtimeCheckTimeoutMs)
             max-failed-times: 3
             lazy: false
 
@@ -295,6 +298,14 @@ final class Mihomo {
             }
         }
         return out
+    }
+
+    /// Runs a group's health check now instead of waiting for its interval
+    /// (15–30 s), so a check that lost the race with a waking network doesn't
+    /// keep a fresh tunnel in "connecting". Results land in /proxies history.
+    static func checkNow(_ group: ProxyGroup, timeoutMs: Int) {
+        let url = RB.healthURL.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? RB.healthURL
+        _ = api("/group/\(group.rawValue)/delay?url=\(url)&timeout=\(timeoutMs)", timeout: timeoutMs / 1000 + 2)
     }
 
     private static let iso: ISO8601DateFormatter = {

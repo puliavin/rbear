@@ -25,6 +25,7 @@ struct MenuContent: View {
 
             if model.helper == .ok && !model.needsSetup {
                 toggleButton
+                WiFiLoginHint()
                 if model.defaultNeedsSetup && !model.isOn {
                     defaultSetupHint.transition(.blurReplace)
                 }
@@ -128,7 +129,15 @@ struct MenuContent: View {
 
     // MARK: Toggle
 
+    /// Power button and the lock that keeps the VPN on, in one row.
     private var toggleButton: some View {
+        HStack(spacing: 8) {
+            powerButton
+            LockButton(size: 46)
+        }
+    }
+
+    private var powerButton: some View {
         Button {
             model.toggleVPN()
         } label: {
@@ -143,7 +152,7 @@ struct MenuContent: View {
         }
         .buttonStyle(PillButtonStyle(kind: model.isOn ? .calm : .honey, height: 46, fullWidth: true))
         .disabled(!model.canToggleVPN)
-        .help(model.isOn ? "Turn off VPN" : "Turn on VPN")
+        .help(model.powerHint)
     }
 
     // MARK: Stats
@@ -262,7 +271,7 @@ struct MenuContent: View {
                 Dashboard.open()
             }
             FooterButton(title: model.quitting ? "Turning off VPN…" : "Quit", symbol: "power",
-                         subtitle: model.isOn && !model.quitting ? "turns VPN off" : nil) {
+                         subtitle: model.isOn && !model.quitting ? (model.isLocked ? "VPN stays on" : "turns VPN off") : nil) {
                 NSApp.terminate(nil)
             }
             .disabled(model.quitting)

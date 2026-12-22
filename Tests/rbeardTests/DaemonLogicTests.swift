@@ -13,9 +13,9 @@ final class KillSwitchRulesTests: XCTestCase {
     }
 
     func testRulesParseWithPfctl() throws {
-        for lan in [true, false] {
+        for (lan, login) in [(true, false), (false, false), (false, true)] {
             let (s, servers) = settings(lan: lan)
-            let text = KillSwitch.rules(s, servers: servers, subnets: ["192.168.1.0/24"])
+            let text = KillSwitch.rules(s, servers: servers, wifiLogin: login, subnets: ["192.168.1.0/24"])
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/sbin/pfctl")
             p.arguments = ["-n", "-f", "-"]
@@ -70,6 +70,18 @@ final class MihomoConfigTests: XCTestCase {
         kg.arguments = ["-q", "-t", "ed25519", "-N", "", "-f", key]; try kg.run(); kg.waitUntilExit()
         let hostKey = try String(contentsOfFile: key + ".pub", encoding: .utf8).split(separator: " ").prefix(2).joined(separator: " ")
 
+        func check(_ yaml: String, _ what: String) throws {
+            let cfg = dir.appendingPathComponent("c.yaml").path
+            try yaml.write(toFile: cfg, atomically: true, encoding: .utf8)
+            let t = Process(); t.executableURL = URL(fileURLWithPath: bin)
+            t.arguments = ["-t", "-d", dir.path, "-f", cfg]
+            let out = Pipe(); t.standardOutput = out; t.standardError = out
+            try t.run(); t.waitUntilExit()
+            XCTAssertEqual(t.terminationStatus, 0, what + ": " + String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+        }
+        let login = WiFiLoginInfo(url: WiFiLogin.checkURL, port: 18080, user: "rbear", password: "secret")
+        try check(WiFiLogin.configYAML(login, interface: "en0", dns: "192.168.1.1"), "Wi-Fi login")
+
         for (pool, rt) in [(6, 2), (1, 0), (8, 2)] {
             var s = Settings(); s.poolSize = pool; s.realtimePoolSize = rt
             let sv = ServerProfile(ip: "203.0.113.10")
@@ -78,13 +90,7 @@ final class MihomoConfigTests: XCTestCase {
                 .replacingOccurrences(of: RB.mihomoSocket, with: dir.appendingPathComponent("m.sock").path)
             XCTAssertTrue(yaml.contains("log-level: error"))
             XCTAssertTrue(yaml.contains("store-fake-ip: false"))
-            let cfg = dir.appendingPathComponent("c.yaml").path
-            try yaml.write(toFile: cfg, atomically: true, encoding: .utf8)
-            let t = Process(); t.executableURL = URL(fileURLWithPath: bin)
-            t.arguments = ["-t", "-d", dir.path, "-f", cfg]
-            let out = Pipe(); t.standardOutput = out; t.standardError = out
-            try t.run(); t.waitUntilExit()
-            XCTAssertEqual(t.terminationStatus, 0, "pool \(pool)+\(rt): " + String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
+            try check(yaml, "pool \(pool)+\(rt)")
         }
     }
 }
@@ -94,5 +100,48 @@ final class HistoryMathTests: XCTestCase {
         XCTAssertEqual(RB.compareVersions("2.0.10", "2.0.9"), .orderedDescending)
         XCTAssertEqual(RB.compareVersions("2.1", "2.1.0"), .orderedSame)
         XCTAssertEqual(RB.compareVersions("2.0.3", "2.1.0"), .orderedAscending)
+    }
+}
+
+final class LockTests: XCTestCase {
+    func testOnlyAWorkingTunnelCanBeLocked() {
+        XCTAssertNil(Controller.lockProblem(desiredOn: true, phase: .connected))
+        XCTAssertNil(Controller.lockProblem(desiredOn: true, phase: .degraded))
+        for p in [Phase.off, .connecting, .error, .notSetUp] {
+            XCTAssertNotNil(Controller.lockProblem(desiredOn: true, phase: p))
+        }
+        XCTAssertNotNil(Controller.lockProblem(desiredOn: false, phase: .connected))
+    }
+
+    func testLockBlocksLocalNetwork() {
+        var s = Settings(); s.allowLAN = true
+        XCTAssertTrue(Controller.enforced(s, locked: false).allowLAN)
+        let text = KillSwitch.rules(Controller.enforced(s, locked: true), servers: [], subnets: ["192.168.1.0/24"])
+        XCTAssertFalse(text.contains("inet  from any to"))
+        XCTAssertFalse(text.contains("inet6 from any to"))
+    }
+
+    func testWiFiLoginOpensOnlyItsOwnUser() throws {
+        var s = Settings(); s.allowLAN = false
+        let closed = KillSwitch.rules(s, servers: [], subnets: [])
+        XCTAssertFalse(closed.contains(" user "))
+        let open = KillSwitch.rules(s, servers: [], wifiLogin: true, subnets: [])
+        // Every added rule is limited to the login proxy's uid.
+        let added = Set(open.split(separator: "\n")).subtracting(closed.split(separator: "\n"))
+        XCTAssertEqual(added.count, 2)
+        XCTAssertTrue(added.allSatisfy { $0.contains("user \(WiFiLogin.uid) ") })
+        // Before the DNS block, or the login page's name couldn't be looked up.
+        XCTAssertLessThan(open.range(of: " user ")!.lowerBound, open.range(of: "port { 53, 853 }")!.lowerBound)
+        XCTAssertTrue(open.hasSuffix("block return out quick all\nblock drop in quick all\n"))
+    }
+
+    func testLockTravelsOverIPC() throws {
+        let r = try JSON.decoder.decode(Request.self, from: JSON.encoder.encode(Request(.setLock, locked: true)))
+        XCTAssertEqual(r.cmd, .setLock)
+        XCTAssertEqual(r.locked, true)
+        var s = DaemonStatus(); s.locked = true
+        XCTAssertTrue(try JSON.decoder.decode(DaemonStatus.self, from: JSON.encoder.encode(s)).locked)
+        // An older service doesn't know the lock: unlocked.
+        XCTAssertFalse(try JSON.decoder.decode(DaemonStatus.self, from: Data(#"{"desiredOn":true}"#.utf8)).locked)
     }
 }

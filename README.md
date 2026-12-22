@@ -118,12 +118,33 @@ The bear's colour shows what is happening:
 Click the bear to open the menu. You can:
 
 - turn the VPN **on or off**;
+- **lock the VPN on** with the padlock next to the button (see below);
 - see the **latency** and the **download** and **upload** speed;
 - see which **server** you use, and change it with **Switch**;
 - open the **Dashboard**;
 - **Quit**. **Quitting turns the VPN off.** (Logging out, restarting or
   shutting down the Mac does **not** turn it off: the VPN comes back on
   after the restart.)
+
+### The lock: always on
+
+Connect the VPN, then click the **padlock** next to **Turn off**. Now:
+
+- the VPN **cannot be turned off** until you open the lock. **Quit** only closes
+  the app; the VPN keeps running;
+- with no Wi-Fi, or on a new Wi-Fi, the internet stays **blocked** until the
+  tunnel is up. rbear connects by itself as soon as there is a network;
+- the **local network is blocked too** (printers, file sharing, AirDrop), even
+  if it is allowed in **Settings**;
+- the lock survives sleep, restarts and crashes. If the app crashes, it opens
+  again by itself; the protection does not depend on it.
+
+Open the lock at any time to go back to the normal rules. Then you can turn the
+VPN off as usual.
+
+You can still switch servers. The padlock is grey until the VPN is connected.
+**Emergency VPN off**, `sudo rbear-off` and uninstalling still work: they ask
+for your Mac password.
 
 Opening the app turns the VPN on. If you open the app again while it already
 runs, the menu pops up.
@@ -189,7 +210,8 @@ around the tunnel on purpose: it must say **blocked**.
 This can happen when the VPN is on but the server does not answer. The kill
 switch blocks the internet on purpose, so your real IP never leaks.
 
-1. **Easy way:** click the bear, then **Turn off**.
+1. **Easy way:** click the bear, then **Turn off** (open the lock first if it
+   is closed).
 2. **If the VPN service does not answer:** the menu shows a red button,
    **Emergency VPN off**. Click it.
 3. **If nothing works:** open Terminal and run:
@@ -204,8 +226,10 @@ switch blocks the internet on purpose, so your real IP never leaks.
   <img src="docs/images/popover-emergency-light.png" width="300" alt="Emergency off button">
 </p>
 
-**Hotel or airport Wi-Fi with a login page?** Turn the VPN off, log in to the
-Wi-Fi, then turn the VPN on again.
+**Hotel or airport Wi-Fi with a login page?** Keep the VPN on (and locked).
+Connect to the Wi-Fi, click the bear, then **Log inâ€¦**. A small window opens
+with the login page. Only this window can use the network; all other apps stay
+blocked. After you log in, the window closes and the VPN connects by itself.
 
 ---
 
@@ -269,6 +293,7 @@ RBear.app (menu bar, runs as you)  â‡„  /var/run/rbear.sock (root:admin 0660)  â
 - **`rbeard`** is a root launchd daemon (KeepAlive). It remembers whether the
   VPN should be on, so a reboot keeps the VPN on and fail-closed.
   - It re-applies the kill switch if something removes it.
+  - While locked (`/var/db/rbear/locked`), it refuses to turn off, whoever asks.
   - It reconnects after sleep, and restarts mihomo when no SSH connection has
     been healthy for 30 s.
 - **mihomo** runs a TUN device and sends every TCP connection over a pool of
@@ -279,6 +304,8 @@ RBear.app (menu bar, runs as you)  â‡„  /var/run/rbear.sock (root:admin 0660)  â
   - the tunnel (states bound to utun225);
   - SSH and ICMP to your set-up servers;
   - DHCP to the local network;
+  - during a Wi-Fi login, a local password-protected proxy (its own uid 61573)
+    used only by the login window;
   - optionally, the subnets the Mac is attached to, plus link-local multicast.
 
   DNS (53) and DNS-over-TLS (853) are blocked outside the tunnel. The icon is
