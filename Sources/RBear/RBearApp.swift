@@ -88,6 +88,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { DebugRender.runServers(to: dir) }
             exit(0)
         }
+        if args.contains("--scan-exposure") {
+            // A real scan of this Mac; prints countries and counts only, nothing personal.
+            Task { @MainActor in
+                let started = Date()
+                await ExposureStore.shared.scan(AppModel.shared)
+                if let r = ExposureStore.shared.report {
+                    for v in r.votes { print("vote", v.source, v.country, v.date.map(Fmt.dateTime) ?? "-") }
+                    print("previous", r.system.previous?.country ?? "-", "contradictsIP", r.contradictsIP)
+                    print("routers", r.wifi.nearby.count, "current", r.wifi.current != nil, "saved", r.savedNetworks.count,
+                          "router MAC", r.routerMAC != nil, "devices", r.otherDevices.count, "bluetooth", r.bluetooth.count,
+                          "apps", r.apps.count, "serial", r.serial != nil, "keyboards", r.keyboards.count,
+                          "auto time zone", r.timeZoneAuto, "location", r.locationServicesOn, "vpn", r.vpnVisible)
+                }
+                print("seconds", Int(Date().timeIntervalSince(started)))
+                exit(0)
+            }
+            return
+        }
         if let i = args.firstIndex(of: "--render-ui") {
             let dir = i + 1 < args.count ? args[i + 1] : FileManager.default.currentDirectoryPath
             MainActor.assumeIsolated { DebugRender.run(to: dir) }

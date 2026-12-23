@@ -85,7 +85,7 @@ enum HelperState: Equatable {
 }
 
 enum DashTab: String, CaseIterable, Identifiable, Hashable {
-    case overview, servers, connections, speed, stability, protection, settings, log
+    case overview, servers, connections, speed, stability, protection, exposure, settings, log
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -95,6 +95,7 @@ enum DashTab: String, CaseIterable, Identifiable, Hashable {
         case .speed: return "Speed"
         case .stability: return "Stability"
         case .protection: return "Protection"
+        case .exposure: return "Exposure"
         case .settings: return "Settings"
         case .log: return "Log"
         }
@@ -107,6 +108,7 @@ enum DashTab: String, CaseIterable, Identifiable, Hashable {
         case .speed: return "speedometer"
         case .stability: return "waveform.path.ecg"
         case .protection: return "lock.shield"
+        case .exposure: return "eye"
         case .settings: return "gearshape"
         case .log: return "doc.plaintext"
         }

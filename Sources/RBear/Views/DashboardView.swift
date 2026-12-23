@@ -10,6 +10,7 @@ extension DashTab {
         case .speed: return BP.sky
         case .stability: return BP.lavender
         case .protection: return BP.teal
+        case .exposure: return BP.peach
         case .settings: return BP.bark
         case .log: return BP.peach
         }
@@ -22,6 +23,7 @@ extension DashTab {
         case .speed: return "hare.fill"
         case .stability: return "waveform.path.ecg"
         case .protection: return "lock.shield.fill"
+        case .exposure: return "eye.fill"
         case .settings: return "gearshape.fill"
         case .log: return "text.alignleft"
         }
@@ -34,6 +36,7 @@ extension DashTab {
         case .speed: return "Speed tests through the tunnel"
         case .stability: return "Uptime, latency and outages"
         case .protection: return "Kill switch, DNS and leak check"
+        case .exposure: return "What other apps can learn about you"
         case .settings: return "Connections and system"
         case .log: return "VPN service log"
         }
@@ -155,6 +158,7 @@ struct DashboardView: View {
         case .speed: SpeedTab()
         case .stability: StabilityTab()
         case .protection: ProtectionTab()
+        case .exposure: ExposureTab()
         case .settings: SettingsTab()
         case .log: LogTab()
         }

@@ -32,6 +32,7 @@ struct MenuContent: View {
                 if let s = model.status {
                     if s.desiredOn || model.isConnected { statChips(s).transition(.blurReplace) }
                     serverInfo(s)
+                    ExposureRow()
                 }
             } else if model.hasLiveStatus && model.isOn, let s = model.status {
                 // Another service version: the real state, and a working "Turn off".

@@ -165,6 +165,7 @@ Click **Dashboard** to open the big window.
 | **Speed** | run a speed test and see old results |
 | **Stability** | uptime and a list of breaks (when, how long, why) for 1 hour, 24 hours or 7 days |
 | **Protection** | kill switch, DNS and a **leak test** |
+| **Exposure** | which country other apps think you are in, and everything they can read about you |
 | **Settings** | number of SSH connections, local network, start at login, uninstall |
 | **Log** | a technical log, useful when something goes wrong |
 
@@ -202,6 +203,23 @@ around the tunnel on purpose: it must say **blocked**.
 <p align="center">
   <img src="docs/images/dash-protection-light.png" width="760" alt="Dashboard: protection">
 </p>
+
+### What other apps can see
+
+A VPN hides your IP address, but apps on your Mac can find your country in
+other ways. The main one: the Wi-Fi routers around you broadcast their country
+code, macOS saves it, and any app can read it.
+
+The bear menu shows the **flag** of the country your Mac gives away. It is red
+when something doesn't match your IP address. Click it to open **Exposure**:
+
+- which sources name a country, and why rbear chose this one;
+- the routers around you, your local network and the Wi-Fi names you used before;
+- your time zone, languages, computer name, serial number and more;
+- what you can do about it.
+
+rbear only shows this. It **cannot hide** it from other apps. The list stays on
+your Mac. To learn the country of your IP address, rbear asks Cloudflare.
 
 ---
 

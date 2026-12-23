@@ -20,6 +20,7 @@ enum DebugRender {
         let model = AppModel.shared
         model.debugFrozen = true
         model.debugHistory = mockHistory()
+        ExposureStore.shared.debugInject(mockExposure())
 
         // Mascot sheet
         snap(mascotSheet(), model, CGSize(width: 760, height: 300), url, "mascot")
@@ -69,6 +70,7 @@ enum DebugRender {
             model.selectedTab = tab
             let h: CGFloat = switch tab {
             case .stability: 1480
+            case .exposure: 2250
             case .speed, .settings, .protection: 1000
             case .servers: 640
             case .overview: 980
@@ -76,6 +78,14 @@ enum DebugRender {
             }
             snap(DashboardView(), model, CGSize(width: 1040, height: h), url, "dash-\(tab.rawValue)")
         }
+        // The real-life case: macOS hides the neighbours, and everything agrees.
+        var calm = mockExposure(); calm.neighbours = []
+        calm.system = .init(); calm.wifi = .init()
+        ExposureStore.shared.debugInject(calm)
+        model.selectedTab = .exposure
+        snap(DashboardView(), model, CGSize(width: 1040, height: 1900), url, "dash-exposure-calm")
+        snap(MenuContent(), model, nil, url, "popover-exposure-calm")
+        ExposureStore.shared.debugInject(mockExposure())
         model.selectedTab = .overview
         for (name, st) in [("off", off), ("locked", locked), ("error", err), ("degraded", degraded)] {
             model.debugInject(status: st, helper: .ok)
@@ -239,6 +249,29 @@ enum DebugRender {
             .init(service: "Direct connection IPv6 (kill switch)", ip: "blocked", ok: true, error: nil),
         ])
         return s
+    }
+
+    /// VPN in the UK, routers around the Mac in Germany.
+    static func mockExposure() -> ExposureReport {
+        var r = ExposureReport()
+        r.complete = true
+        r.system.wifi = .init(country: "DE", date: Date().addingTimeInterval(-240))
+        r.system.combined = r.system.wifi
+        r.system.geoIP = .init(country: "GB", date: Date().addingTimeInterval(-7200))
+        r.system.location = .init(country: "FR", date: Date().addingTimeInterval(-90_000))
+        r.system.previous = .init(country: "FR", date: Date().addingTimeInterval(-90_000))
+        r.timeZone = "Europe/London"; r.timeZoneCountry = "GB"; r.timeZoneAuto = true
+        r.region = "GB"; r.languages = ["en-GB", "de-DE"]; r.keyboards = ["British", "German"]
+        r.ip = "203.0.113.10"; r.ipCountry = "GB"
+        r.wifi.interface = "en0"; r.wifi.country = "DE"
+        r.wifi.current = .init(channel: "56 (5GHz, 80MHz)", security: "WPA2 personal", signal: -52)
+        r.wifi.nearby = [-61, -71, -74, -88].map { .init(channel: "11 (2GHz, 20MHz)", security: "WPA2 personal", signal: $0) }
+        r.savedNetworks = ["Bear Cave", "Hotel Paris Guest", "Cafe Berlin", "Airport Free Wi-Fi"]
+        r.routerIP = "192.168.1.1"
+        r.neighbours = [.init(ip: "192.168.1.1", mac: "00:00:5e:00:53:01"), .init(ip: "192.168.1.20", mac: "00:00:5e:00:53:14")]
+        r.computerName = "Bear's MacBook"; r.userName = "Honey Bear"; r.serial = "EXAMPLE123"
+        r.bluetooth = ["Bear Buds"]; r.apps = ["RBear", "Safari", "Slack", "Telegram"]; r.vpnVisible = true
+        return r
     }
 
     static func mockConnections() -> [ConnectionInfo] {
