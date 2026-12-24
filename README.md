@@ -128,12 +128,17 @@ Click the bear to open the menu. You can:
 
 ### The lock: always on
 
-Connect the VPN, then click the **padlock** next to **Turn off**. Now:
+Connect the VPN, then click the **padlock** next to **Turn off**. A window shows
+what will change; click **OK**. rbear saves your settings first and puts them
+back when you open the lock. While it is closed:
 
 - the VPN **cannot be turned off** until you open the lock. **Quit** only closes
   the app; the VPN keeps running;
-- with no Wi-Fi, or on a new Wi-Fi, the internet stays **blocked** until the
-  tunnel is up. rbear connects by itself as soon as there is a network;
+- **Wi-Fi and Location Services are off**, the time zone is the one of your
+  server's country, and the country that macOS saved is deleted. You need a
+  **cable** (or a phone over USB) for the internet;
+- with no cable the internet stays **blocked**. rbear connects by itself as soon
+  as there is a network;
 - the **local network is blocked too** (printers, file sharing, AirDrop), even
   if it is allowed in **Settings**;
 - the lock survives sleep, restarts and crashes. If the app crashes, it opens
@@ -210,15 +215,20 @@ A VPN hides your IP address, but apps on your Mac can find your country in
 other ways. The main one: the Wi-Fi routers around you broadcast their country
 code, macOS saves it, and any app can read it.
 
-The bear menu shows the **flag** of the country your Mac gives away. It is red
-when something doesn't match your IP address. Click it to open **Exposure**:
+The bear menu shows two **flags**: the country of your VPN, and the country apps
+can see. The row is red when something doesn't match. Click it to open
+**Exposure**:
 
 - which sources name a country, and why rbear chose this one;
 - the routers around you, your local network and the Wi-Fi names you used before;
 - your time zone, languages, computer name, serial number and more;
 - what you can do about it.
 
-rbear only shows this. It **cannot hide** it from other apps. The list stays on
+You can open each file and command to see exactly what it tells apps, delete
+saved Wi-Fi names, and delete the file where macOS keeps your country (macOS
+writes it again when it hears routers).
+
+rbear **cannot hide** the rest from other apps. The list stays on
 your Mac. To learn the country of your IP address, rbear asks Cloudflare.
 
 ---
@@ -244,10 +254,11 @@ switch blocks the internet on purpose, so your real IP never leaks.
   <img src="docs/images/popover-emergency-light.png" width="300" alt="Emergency off button">
 </p>
 
-**Hotel or airport Wi-Fi with a login page?** Keep the VPN on (and locked).
-Connect to the Wi-Fi, click the bear, then **Log in…**. A small window opens
-with the login page. Only this window can use the network; all other apps stay
-blocked. After you log in, the window closes and the VPN connects by itself.
+**Hotel or airport Wi-Fi with a login page?** Open the lock (it keeps Wi-Fi
+off), but keep the VPN on. Connect to the Wi-Fi, click the bear, then
+**Log in…**. A small window opens with the login page. Only this window can use
+the network; all other apps stay blocked. After you log in, the window closes
+and the VPN connects by itself.
 
 ---
 
@@ -341,7 +352,7 @@ RBear.app (menu bar, runs as you)  ⇄  /var/run/rbear.sock (root:admin 0660)  �
 | Path | What it is |
 |---|---|
 | `Sources/RBearCore` | shared models, paths, and the app ⇄ daemon protocol |
-| `Sources/rbeard` | the daemon: `Controller`, `KillSwitch`, `DNS`, `Mihomo`, `Probes`, `Store`, `Server` |
+| `Sources/rbeard` | the daemon: `Controller`, `KillSwitch`, `DNS`, `Mihomo`, `Probes`, `PlaceGuard`, `Store`, `Server` |
 | `Sources/RBear` | the SwiftUI app: menu bar popover and dashboard |
 | `Resources/install.sh` | installs or updates the daemon, with rollback |
 | `rbear-off` | emergency off and uninstall |

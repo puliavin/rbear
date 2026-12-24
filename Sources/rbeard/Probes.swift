@@ -55,6 +55,13 @@ enum Probes {
         return ip.isEmpty ? nil : ip
     }
 
+    /// The country websites see, asked through the tunnel.
+    static func ipCountry() -> String? {
+        let (d, code, _, _) = get("https://1.1.1.1/cdn-cgi/trace", timeout: 6)
+        guard code == 200, let d else { return nil }
+        return ExposureParse.trace(String(decoding: d, as: UTF8.self)).country
+    }
+
     /// The physical interface carrying the default route (from SystemConfiguration).
     static func defaultInterface(ipv6: Bool = false) -> String? {
         guard let store = SCDynamicStoreCreate(nil, "rbeard" as CFString, nil, nil),

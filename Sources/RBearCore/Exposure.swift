@@ -33,11 +33,26 @@ public struct ExposureReport: Sendable, Equatable {
     public var bluetooth: [String] = []
     public var apps: [String] = []
     public var vpnVisible = false
+    /// Names of network connections, VPN profiles included.
+    public var connections: [String] = []
+
+    /// What each source answered, word for word.
+    public var raw: [RawSource] = []
 
     public init() {}
 
     public var routerMAC: String? { neighbours.first { $0.ip == routerIP }?.mac }
     public var otherDevices: [Neighbour] { neighbours.filter { $0.ip != routerIP } }
+
+    public struct RawSource: Sendable, Equatable {
+        public var title: String
+        /// A command or a file path.
+        public var origin: String
+        public var output: String
+        public init(title: String, origin: String, output: String) {
+            self.title = title; self.origin = origin; self.output = output
+        }
+    }
 
     /// The country estimate that macOS keeps in a world-readable file.
     public struct SystemCountry: Sendable, Equatable {
@@ -54,7 +69,21 @@ public struct ExposureReport: Sendable, Equatable {
         public var geoIP: Estimate?
         /// The country before the current one.
         public var previous: Estimate?
+        /// What Apple devices nearby answered.
+        public var peers: Estimate?
+        /// Every country in the file, also the ones that no line above shows.
+        public var countries: Set<String> = []
         public init() {}
+
+        /// The content of the file in plain words.
+        public func text(_ date: (Date) -> String) -> String {
+            let all: [(String, Estimate?)] = [("Wi-Fi routers", wifi), ("Location Services", location), ("Mobile network", cell),
+                                              ("Apple devices nearby", peers),
+                                              ("IP address", geoIP), ("Final answer", combined), ("Answer before that", previous)]
+            return all.map { title, e in
+                "\(title): " + (e.map { $0.country + ($0.date.map { " · \(date($0))" } ?? "") } ?? "empty")
+            }.joined(separator: "\n")
+        }
     }
 
     public struct WiFi: Sendable, Equatable {
@@ -89,7 +118,7 @@ public struct ExposureReport: Sendable, Equatable {
 extension ExposureReport {
     /// Strongest evidence first: things around the Mac say more than a setting,
     /// and the IP address is what a VPN changes.
-    public enum Source: Int, Sendable, CaseIterable {
+    public enum Source: Sendable {
         case location, cell, wifi, system, timeZone, ip
     }
 
@@ -173,18 +202,25 @@ extension ExposureReport {
 @objc(RBExposureCache) private final class ArchivedCache: NSObject, NSCoding {
     var value = ExposureReport.SystemCountry()
     init?(coder c: NSCoder) {
+        var countries: Set<String> = []
         func first(_ key: String) -> ExposureReport.SystemCountry.Estimate? {
             guard c.containsValue(forKey: key) else { return nil }
             let list = c.decodeObject(forKey: key) as? [Any] ?? []
-            return list.lazy.compactMap { $0 as? ArchivedEstimate }
-                .compactMap { e in ExposureReport.countryCode(e.country).map { .init(country: $0, date: e.date) } }.first
+            let all: [ExposureReport.SystemCountry.Estimate] = list.compactMap { $0 as? ArchivedEstimate }
+                .compactMap { e in ExposureReport.countryCode(e.country).map { .init(country: $0, date: e.date) } }
+            countries.formUnion(all.map(\.country))
+            return all.first
         }
         value.location = first("LocalCountryEstimatesLocation")
-        value.cell = first("LocalCountryEstimatesServingCell") ?? first("LocalCountryEstimatesNearbyCells")
+        let nearbyCells = first("LocalCountryEstimatesNearbyCells")
+        value.cell = first("LocalCountryEstimatesServingCell") ?? nearbyCells
         value.wifi = first("LocalCountryEstimatesWiFiAPs")
         value.geoIP = first("LocalCountryEstimatesGeoIP")
         value.combined = first("CombinedEstimate")
         value.previous = first("LastKnownCombinedEstimate")
+        value.peers = first("PeerEstimates")
+        _ = first("LocalEstimates")                         // only for `countries`
+        value.countries = countries
     }
     func encode(with coder: NSCoder) {}
 }
@@ -220,13 +256,33 @@ public enum ExposureParse {
 
     private static func network(_ d: [String: Any]) -> ExposureReport.WiFi.Network {
         let name = d["_name"] as? String
-        let security = (d["spairport_security_mode"] as? String ?? "")
-            .replacingOccurrences(of: "spairport_security_mode_", with: "")
-            .replacingOccurrences(of: "_", with: " ")
+        // Some values come from macOS as "pairport_security_mode_…", without the "s".
+        var security = d["spairport_security_mode"] as? String ?? ""
+        if let prefix = security.range(of: "security_mode_") { security = String(security[prefix.upperBound...]) }
+        security = security == "none" ? "open" : security.replacingOccurrences(of: "_", with: " ")
         let signal = (d["spairport_signal_noise"] as? String)?.split(separator: " ").first.flatMap { Int($0) }
         return .init(name: name == "<redacted>" || name?.isEmpty == true ? nil : name,
                      channel: (d["spairport_network_channel"] as? String) ?? "",
                      security: security.replacingOccurrences(of: "wpa", with: "WPA"), signal: signal)
+    }
+
+    /// `networksetup -listallnetworkservices`: a header, then names ("*" marks a disabled one).
+    public static func connections(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline).dropFirst().map { $0.hasPrefix("*") ? String($0.dropFirst()) : String($0) }
+    }
+
+    /// The Wi-Fi answer without the long list of supported channels.
+    public static func readableAirPort(_ json: Data) -> String {
+        guard var root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+              var cards = root["SPAirPortDataType"] as? [[String: Any]] else { return "" }
+        for i in cards.indices {
+            cards[i]["spairport_airport_interfaces"] = (cards[i]["spairport_airport_interfaces"] as? [[String: Any]])?.map {
+                $0.filter { $0.key != "spairport_supported_channels" }
+            }
+        }
+        root["SPAirPortDataType"] = cards
+        let d = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return d.map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
     /// `system_profiler SPBluetoothDataType -json`: names of the paired devices.
@@ -283,6 +339,21 @@ public enum ExposureParse {
             if f.count == 3, f[2] == id { return find(f[1]) }
         }
         return nil
+    }
+
+    /// A time zone of the country. zone.tab lists the most populated one first,
+    /// except for a few countries that it goes through from one end to the other
+    /// (and Ukraine, where it starts with Crimea, which has Moscow time).
+    public static func timeZone(ofCountry code: String, zoneTab: String) -> String? {
+        let main = ["RU": "Europe/Moscow", "AU": "Australia/Sydney", "BR": "America/Sao_Paulo", "CA": "America/Toronto",
+                    "UA": "Europe/Kyiv", "UZ": "Asia/Tashkent"]
+        var all: [String] = []
+        for line in zoneTab.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
+            let f = line.split(separator: "\t")
+            if f.count >= 3, f[0] == code { all.append(String(f[2])) }
+        }
+        if let m = main[code], all.contains(m) { return m }
+        return all.first
     }
 
     /// AppleEnabledInputSources of com.apple.HIToolbox: layouts, and input methods

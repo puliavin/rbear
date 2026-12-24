@@ -150,3 +150,154 @@ final class LockTests: XCTestCase {
         XCTAssertFalse(try JSON.decoder.decode(DaemonStatus.self, from: Data(#"{"desiredOn":true}"#.utf8)).locked)
     }
 }
+
+final class PlaceGuardTests: XCTestCase {
+    /// A pretend Mac.
+    private final class Mac {
+        var wifi = ["en0": true], location = true, auto = true, zone = "Europe/Moscow"
+        var saved = ["RU", "TR"], deletions = 0, rewrites = false, stubbornLocation = false, locationTries = 0
+        let tab = "GB\t+51\tEurope/London\nRU\t+54\tEurope/Kaliningrad\nRU\t+55\tEurope/Moscow\nUS\t+40\tAmerica/New_York\nUS\t+34\tAmerica/Los_Angeles\n"
+        var system: PlaceSystem {
+            PlaceSystem(wifiOn: { self.wifi.filter(\.value).map(\.key).sorted() }, setWiFi: { self.wifi[$0] = $1 },
+                        locationOn: { self.location }, setLocation: { self.locationTries += 1; if !self.stubbornLocation { self.location = $0 } },
+                        autoZoneOn: { self.auto }, setAutoZone: { self.auto = $0 },
+                        zone: { self.zone }, setZone: { self.zone = $0 }, zoneTab: { (self.tab, "") },
+                        savedCountries: { self.saved },
+                        deleteCountryFile: { self.deletions += 1; if !self.rewrites { self.saved = [] } })
+        }
+    }
+    private var file = ""
+    private var now = 1000.0
+    override func setUp() { file = NSTemporaryDirectory() + "place-\(UUID().uuidString)" }
+    override func tearDown() { try? FileManager.default.removeItem(atPath: file) }
+    private func guardFor(_ m: Mac) -> PlaceGuard { PlaceGuard(system: m.system, backup: file, clock: { self.now }) }
+
+    func testLockMakesEverythingFitAndUnlockPutsItBack() {
+        let m = Mac(), g = guardFor(m)
+        XCTAssertTrue(g.capture())
+        let s = g.apply(country: "GB")
+        XCTAssertTrue(s.allGood, "\(s)")
+        XCTAssertEqual(m.wifi, ["en0": false]); XCTAssertFalse(m.location); XCTAssertFalse(m.auto)
+        XCTAssertEqual(m.zone, "Europe/London"); XCTAssertEqual(m.saved, [])
+        // Restarted while locked: the first backup still counts.
+        let again = guardFor(m)
+        XCTAssertTrue(again.capture())
+        XCTAssertEqual(again.restore(), [])
+        XCTAssertEqual(m.wifi, ["en0": true]); XCTAssertTrue(m.location); XCTAssertTrue(m.auto)
+        XCTAssertEqual(m.zone, "Europe/Moscow")
+        XCTAssertFalse(again.hasBackup)
+    }
+
+    func testUnlockDoesNotTurnOnWhatWasOff() {
+        let m = Mac(), g = guardFor(m)
+        m.wifi = ["en0": false]; m.location = false; m.auto = false
+        XCTAssertTrue(g.capture()); _ = g.apply(country: "GB"); _ = g.restore()
+        XCTAssertEqual(m.wifi, ["en0": false]); XCTAssertFalse(m.location); XCTAssertFalse(m.auto)
+    }
+
+    func testNothingChangesWithoutABackup() {
+        let m = Mac(), s = guardFor(m).apply(country: "GB")
+        XCTAssertNotNil(s.problem); XCTAssertFalse(s.allGood)
+        XCTAssertEqual(m.wifi, ["en0": true]); XCTAssertEqual(m.zone, "Europe/Moscow"); XCTAssertEqual(m.deletions, 0)
+    }
+
+    func testUnknownCountryStillCutsWiFiButIsNotGood() {
+        let m = Mac(), g = guardFor(m)
+        _ = g.capture()
+        let s = g.apply(country: nil)
+        XCTAssertTrue(s.wifiOff); XCTAssertFalse(s.allGood); XCTAssertEqual(m.zone, "Europe/Moscow")
+    }
+
+    func testKeepsAZoneThatFitsAndUndoesLaterChanges() {
+        let m = Mac(), g = guardFor(m)
+        m.zone = "America/Los_Angeles"
+        _ = g.capture(); _ = g.apply(country: "US")
+        XCTAssertEqual(m.zone, "America/Los_Angeles", "the user's choice within the country")
+        m.wifi["en0"] = true
+        XCTAssertTrue(g.apply(country: "US").wifiOff)
+        XCTAssertTrue(g.apply(country: "GB").timeZoneFits)
+        XCTAssertEqual(m.zone, "Europe/London", "another server country")
+    }
+
+    func testReportsWhatMacOSRefuses() {
+        let m = Mac(), g = guardFor(m)
+        m.rewrites = true; m.stubbornLocation = true
+        _ = g.capture()
+        let s = g.apply(country: "GB")
+        XCTAssertFalse(s.fileClean); XCTAssertFalse(s.locationOff); XCTAssertFalse(s.allGood)
+        _ = g.apply(country: "GB")
+        XCTAssertEqual(m.deletions, 1, "at most once a minute")
+        XCTAssertEqual(m.locationTries, 1)
+        now += 61; _ = g.apply(country: "GB")
+        XCTAssertEqual(m.deletions, 2)
+    }
+
+    func testUnlockKeepsWhatDidNotComeBackForAnotherTry() {
+        let m = Mac(), g = guardFor(m)
+        _ = g.capture(); _ = g.apply(country: "GB")
+        m.stubbornLocation = true
+        XCTAssertEqual(g.restore(), ["Location Services"])
+        XCTAssertTrue(g.hasBackup)
+        XCTAssertEqual(m.zone, "Europe/Moscow")
+        m.zone = "Europe/London"                    // changed by the user since: not touched again
+        m.stubbornLocation = false
+        XCTAssertEqual(g.restore(), [])
+        XCTAssertTrue(m.location); XCTAssertEqual(m.zone, "Europe/London")
+        XCTAssertFalse(g.hasBackup)
+    }
+
+    func testLockingAgainBeforeEverythingCameBackLosesNothing() {
+        let m = Mac(), g = guardFor(m)
+        _ = g.capture(); _ = g.apply(country: "GB")
+        m.stubbornLocation = true
+        _ = g.restore()
+        XCTAssertTrue(g.capture()); _ = g.apply(country: "GB")
+        m.stubbornLocation = false
+        XCTAssertEqual(g.restore(), [])
+        XCTAssertTrue(m.location); XCTAssertTrue(m.auto)
+        XCTAssertEqual(m.wifi, ["en0": true]); XCTAssertEqual(m.zone, "Europe/Moscow")
+    }
+
+    func testACountryWithoutATimeZoneIsExplained() {
+        let m = Mac(), g = guardFor(m)
+        _ = g.capture()
+        let s = g.apply(country: "XK")
+        XCTAssertNotNil(s.problem); XCTAssertFalse(s.allGood); XCTAssertEqual(m.zone, "Europe/Moscow")
+    }
+
+    func testAFullDiskDoesNotLoseWhatIsLeftToRestore() throws {
+        let m = Mac(), g = guardFor(m)
+        _ = g.capture(); _ = g.apply(country: "GB")
+        m.stubbornLocation = true
+        // The temporary file of the write is a folder, so the write fails.
+        try FileManager.default.createDirectory(atPath: file + ".tmp", withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(atPath: file + ".tmp") }
+        XCTAssertEqual(g.restore(), ["Location Services"])
+        XCTAssertTrue(g.hasBackup)
+        m.stubbornLocation = false
+        XCTAssertEqual(g.restore(), [])
+        XCTAssertTrue(m.location); XCTAssertFalse(g.hasBackup)
+    }
+
+    func testAFailedBackupIsReported() {
+        file = "/nonexistent/place"
+        XCTAssertFalse(guardFor(Mac()).capture())
+    }
+
+    func testEveryCountryGetsAZoneOfItsOwn() throws {
+        let tab = try String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8)
+        for c in Set(tab.split(separator: "\n").filter { !$0.hasPrefix("#") }.map { String($0.prefix(2)) }) {
+            let z = try XCTUnwrap(ExposureParse.timeZone(ofCountry: c, zoneTab: tab), c)
+            XCTAssertEqual(ExposureParse.country(ofTimeZone: z, zoneTab: tab), c)
+        }
+        XCTAssertEqual(ExposureParse.timeZone(ofCountry: "RU", zoneTab: tab), "Europe/Moscow")
+        XCTAssertEqual(ExposureParse.timeZone(ofCountry: "US", zoneTab: tab), "America/New_York")
+        XCTAssertEqual(ExposureParse.timeZone(ofCountry: "UA", zoneTab: tab), "Europe/Kyiv")
+    }
+
+    func testPlaceTravelsOverIPC() throws {
+        var s = DaemonStatus(); s.place = PlaceStatus(); s.place?.country = "GB"
+        XCTAssertEqual(try JSON.decoder.decode(DaemonStatus.self, from: JSON.encoder.encode(s)).place?.country, "GB")
+        XCTAssertNil(try JSON.decoder.decode(DaemonStatus.self, from: Data("{}".utf8)).place)
+    }
+}

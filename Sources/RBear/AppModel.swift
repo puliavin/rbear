@@ -449,8 +449,18 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Kept apart from `status`, which is cleared whenever the service is away for a moment.
+    private var shownNotRestored: String?
+    static func notRestored(_ left: String) -> String {
+        "macOS didn't let rbear put back: \(left). Please set it in System Settings."
+    }
+
     private func apply(_ s: DaemonStatus) {
         badReplies = 0
+        if s.placeNotRestored != shownNotRestored {
+            shownNotRestored = s.placeNotRestored
+            if let left = shownNotRestored { show(error: Self.notRestored(left)) }
+        }
         if status != s { status = s }
         let h = HelperState(serviceVersion: s.version)
         if helper != h { helper = h }
@@ -583,9 +593,10 @@ final class AppModel: ObservableObject {
         guard canToggleLock else { return }
         let on = !isLocked
         lockActionInFlight = true
+        if on, !LockDialog.confirm(serverIP: status?.publicIP) { lockActionInFlight = false; return }
         Task {
             defer { lockActionInFlight = false }
-            await perform(Request(.setLock, locked: on))
+            await perform(Request(.setLock, locked: on), timeout: 40)
             await refresh()
         }
     }

@@ -20,7 +20,7 @@ enum DebugRender {
         let model = AppModel.shared
         model.debugFrozen = true
         model.debugHistory = mockHistory()
-        ExposureStore.shared.debugInject(mockExposure())
+        ExposureStore.shared.debugInject(calmExposure())
 
         // Mascot sheet
         snap(mascotSheet(), model, CGSize(width: 760, height: 300), url, "mascot")
@@ -68,9 +68,10 @@ enum DebugRender {
         model.debugInject(status: mock(), helper: .ok)
         for tab in DashTab.allCases {
             model.selectedTab = tab
+            ExposureStore.shared.debugInject(tab == .exposure ? mockExposure() : calmExposure())
             let h: CGFloat = switch tab {
             case .stability: 1480
-            case .exposure: 2250
+            case .exposure: 2900
             case .speed, .settings, .protection: 1000
             case .servers: 640
             case .overview: 980
@@ -78,14 +79,23 @@ enum DebugRender {
             }
             snap(DashboardView(), model, CGSize(width: 1040, height: h), url, "dash-\(tab.rawValue)")
         }
-        // The real-life case: macOS hides the neighbours, and everything agrees.
-        var calm = mockExposure(); calm.neighbours = []
-        calm.system = .init(); calm.wifi = .init()
-        ExposureStore.shared.debugInject(calm)
+        // Locked, but macOS did not turn Location Services off.
+        var hidden = mock(); hidden.locked = true
+        var place = PlaceStatus(); place.working = false; place.country = "GB"; place.wifiOff = true; place.locationOff = true
+        place.autoZoneOff = true; place.timeZone = "Europe/London"; place.timeZoneFits = true; place.fileClean = true
+        hidden.place = place
+        model.debugInject(status: hidden, helper: .ok)
         model.selectedTab = .exposure
         snap(DashboardView(), model, CGSize(width: 1040, height: 1900), url, "dash-exposure-calm")
         snap(MenuContent(), model, nil, url, "popover-exposure-calm")
+        hidden.place?.locationOff = false
+        model.debugInject(status: hidden, helper: .ok)
+        snap(DashboardView(), model, CGSize(width: 1040, height: 700), url, "dash-exposure-refused")
+        snap(MenuContent(), model, nil, url, "popover-exposure-refused")
+        model.debugInject(status: mock(), helper: .ok)
         ExposureStore.shared.debugInject(mockExposure())
+        snap(MenuContent(), model, nil, url, "popover-exposure-mismatch")
+        ExposureStore.shared.debugInject(calmExposure())
         model.selectedTab = .overview
         for (name, st) in [("off", off), ("locked", locked), ("error", err), ("degraded", degraded)] {
             model.debugInject(status: st, helper: .ok)
@@ -251,6 +261,13 @@ enum DebugRender {
         return s
     }
 
+    /// Everything agrees with the VPN, and macOS hides the neighbours.
+    static func calmExposure() -> ExposureReport {
+        var r = mockExposure()
+        r.neighbours = []; r.system = .init(); r.wifi = .init()
+        return r
+    }
+
     /// VPN in the UK, routers around the Mac in Germany.
     static func mockExposure() -> ExposureReport {
         var r = ExposureReport()
@@ -271,6 +288,10 @@ enum DebugRender {
         r.neighbours = [.init(ip: "192.168.1.1", mac: "00:00:5e:00:53:01"), .init(ip: "192.168.1.20", mac: "00:00:5e:00:53:14")]
         r.computerName = "Bear's MacBook"; r.userName = "Honey Bear"; r.serial = "EXAMPLE123"
         r.bluetooth = ["Bear Buds"]; r.apps = ["RBear", "Safari", "Slack", "Telegram"]; r.vpnVisible = true
+        r.connections = ["Wi-Fi", "Thunderbolt Bridge", "work-vpn"]
+        r.raw = [.init(title: "Country file", origin: RB.countryFile, output: r.system.text(Fmt.dateTime)),
+                 .init(title: "Wi-Fi", origin: "system_profiler SPAirPortDataType -json", output: "{ }"),
+                 .init(title: "Time zone", origin: "/etc/localtime", output: "/var/db/timezone/zoneinfo/Europe/London")]
         return r
     }
 

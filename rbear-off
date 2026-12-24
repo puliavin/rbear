@@ -9,7 +9,8 @@
 # Note: it also removes the launchd job, so afterwards the app offers to
 # install the VPN service again.
 #
-#   sudo rbear-off              stop VPN, remove kill switch, restore DNS
+#   sudo rbear-off              stop VPN, remove kill switch, restore DNS and
+#                               the settings the lock changed (Wi-Fi, time zone…)
 #   sudo rbear-off --uninstall  the above + remove every installed rbear file
 
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -69,7 +70,35 @@ rm -f "$B"
 dscacheutil -flushcache 2>/dev/null
 killall -HUP mDNSResponder 2>/dev/null
 
-# 4. Optional uninstall.
+# 4. Put back what the lock changed: Wi-Fi, time zone, Location Services.
+P="$STATE/place-backup"
+if [ -f "$P" ]; then
+    while IFS="$(printf '\t')" read -r key val; do
+        case "$key" in
+            wifi) networksetup -setairportpower "$val" on 2>/dev/null ;;
+            timezone)
+                case "$val" in ""|*..*) continue ;; esac
+                [ -f "/var/db/timezone/zoneinfo/$val" ] || continue
+                systemsetup -settimezone "$val" >/dev/null 2>&1
+                case "$(readlink /etc/localtime)" in *"zoneinfo/$val") ;; *)
+                    ln -sfh "/var/db/timezone/zoneinfo/$val" /etc/localtime
+                    chmod -h 755 /etc/localtime
+                    notifyutil -p com.apple.system.timezone ;;
+                esac ;;
+            autozone)
+                defaults write /Library/Preferences/com.apple.timezone.auto Active -bool true
+                chmod 644 /Library/Preferences/com.apple.timezone.auto.plist ;;
+            location)
+                defaults write /var/db/locationd/Library/Preferences/ByHost/com.apple.locationd LocationServicesEnabled -bool true
+                chown _locationd:_locationd /var/db/locationd/Library/Preferences/ByHost/com.apple.locationd.plist 2>/dev/null
+                launchctl kickstart -k system/com.apple.locationd 2>/dev/null || killall locationd 2>/dev/null ;;
+        esac
+    done < "$P"
+    rm -f "$P"
+    echo "Wi-Fi, time zone and Location Services: put back as before the lock (if one is still wrong, set it in System Settings)"
+fi
+
+# 5. Optional uninstall.
 if [ "${1:-}" = "--uninstall" ]; then
     rm -rf "$STATE" /usr/local/libexec/rbear /etc/newsyslog.d/rbear.conf /var/log/rbear.log /var/log/rbear.stderr.log
     rm -f /usr/local/bin/rbear-off /usr/local/sbin/rbear-off /var/log/rbear.log.0
@@ -78,7 +107,7 @@ if [ "${1:-}" = "--uninstall" ]; then
     echo "'rbear-tunnel' line in ~/.ssh/authorized_keys — remove it if you like.)"
 fi
 
-# 5. Report.
+# 6. Report.
 left="$(pfctl -a "$ANCHOR" -s rules 2>/dev/null | wc -l | tr -d ' ')"
 loaded=0
 for L in $LABELS; do launchctl print "system/$L" >/dev/null 2>&1 && loaded=1; done

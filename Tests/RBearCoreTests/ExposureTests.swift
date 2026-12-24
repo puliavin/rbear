@@ -52,7 +52,7 @@ final class ExposureTests: XCTestCase {
         <key>$archiver</key><string>NSKeyedArchiver</string><key>$version</key><integer>100000</integer>
         <key>$top</key><dict><key>root</key>\(uid(1))</dict>
         <key>$objects</key><array><string>$null</string>
-        <dict><key>$class</key>\(uid(5))<key>LocalCountryEstimatesWiFiAPs</key>\(uid(2))<key>CombinedEstimate</key>\(uid(2))<key>LocalCountryEstimatesGeoIP</key>\(uid(2))<key>LocalCountryEstimatesLocation</key>\(uid(0))</dict>
+        <dict><key>$class</key>\(uid(5))<key>LocalCountryEstimatesWiFiAPs</key>\(uid(2))<key>CombinedEstimate</key>\(uid(2))<key>LocalCountryEstimatesGeoIP</key>\(uid(2))<key>LocalCountryEstimatesLocation</key>\(uid(0))<key>PeerEstimates</key>\(uid(10))</dict>
         <dict><key>$class</key>\(uid(6))<key>NS.objects</key><array>\(uid(3))</array></dict>
         <dict><key>$class</key>\(uid(7))<key>CountryCode</key>\(uid(4))<key>Timestamp</key>\(uid(8))<key>Priority</key><integer>1</integer></dict>
         <string>DE</string>
@@ -61,6 +61,9 @@ final class ExposureTests: XCTestCase {
         <dict><key>$classname</key><string>RDEstimate</string><key>$classes</key><array><string>RDEstimate</string><string>NSObject</string></array></dict>
         <dict><key>$class</key>\(uid(9))<key>NS.time</key><real>1000</real></dict>
         <dict><key>$classname</key><string>NSDate</string><key>$classes</key><array><string>NSDate</string><string>NSObject</string></array></dict>
+        <dict><key>$class</key>\(uid(6))<key>NS.objects</key><array>\(uid(3))\(uid(11))</array></dict>
+        <dict><key>$class</key>\(uid(7))<key>CountryCode</key>\(uid(12))<key>Timestamp</key>\(uid(8))<key>Priority</key><integer>1</integer></dict>
+        <string>FR</string>
         </array></dict></plist>
         """
         let c = try XCTUnwrap(ExposureParse.countryCache(Data(xml.utf8)))
@@ -68,6 +71,7 @@ final class ExposureTests: XCTestCase {
         XCTAssertEqual(c.combined?.country, "DE")
         XCTAssertEqual(c.geoIP?.country, "DE")
         XCTAssertNil(c.location)
+        XCTAssertEqual(c.countries, ["DE", "FR"], "also the second answer of nearby devices")
         XCTAssertNil(ExposureParse.countryCache(Data("junk".utf8)))
     }
 
@@ -83,6 +87,25 @@ final class ExposureTests: XCTestCase {
         XCTAssertEqual(w.current, .init(channel: "56 (5GHz, 80MHz)", security: "WPA2 personal", signal: -52))
         XCTAssertEqual(w.nearby.map(\.name), ["Cafe", nil])
         XCTAssertEqual(ExposureParse.airPort(Data()), .init())
+    }
+
+    func testSecurityNames() {
+        func security(_ s: String) -> String? {
+            let j = #"{"SPAirPortDataType":[{"spairport_airport_interfaces":[{"_name":"en0","spairport_supported_channels":[1],"spairport_airport_other_local_wireless_networks":[{"spairport_security_mode":"\#(s)"}]}]}]}"#
+            XCTAssertFalse(ExposureParse.readableAirPort(Data(j.utf8)).contains("supported_channels"))
+            return ExposureParse.airPort(Data(j.utf8)).nearby.first?.security
+        }
+        XCTAssertEqual(security("pairport_security_mode_wpa3_transition"), "WPA3 transition")
+        XCTAssertEqual(security("spairport_security_mode_none"), "open")
+    }
+
+    func testCountryFileText() {
+        var s = ExposureReport.SystemCountry()
+        s.wifi = .init(country: "DE", date: Date())
+        let t = s.text { _ in "today" }
+        XCTAssertTrue(t.contains("Wi-Fi routers: DE · today"))
+        XCTAssertTrue(t.contains("Location Services: empty"))
+        XCTAssertEqual(ExposureParse.connections("An asterisk (*) denotes…\nWi-Fi\n*old-vpn\n"), ["Wi-Fi", "old-vpn"])
     }
 
     func testTextParsers() {

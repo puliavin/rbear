@@ -199,7 +199,7 @@ struct LockButton: View {
                 }
             }
             .frame(width: size, height: size)
-            .background(Circle().fill(locked ? BP.forest : BP.well))
+            .background(Circle().fill(locked ? (placeBad ? BP.honey : BP.forest) : BP.well))
             .overlay(Circle().fill(Color.white.opacity(hover && enabled ? 0.12 : 0)))
             .shadow(color: locked ? BP.forest.opacity(0.35) : .clear, radius: 6, y: 2)
             .contentShape(Circle())
@@ -216,9 +216,13 @@ struct LockButton: View {
         .accessibilityHint(hint)
     }
 
+    /// Locked, but apps may still see another country.
+    private var placeBad: Bool { model.status?.place.map { !$0.working && !$0.allGood } ?? false }
+
     private var hint: String {
+        if model.isLocked && placeBad { return "Locked, but something still shows another country. Open Exposure for details. Click to unlock." }
         if model.isLocked { return "Locked: the VPN stays on and the internet is blocked without it. Click to unlock." }
-        if model.isOn && model.isConnected { return "Lock the VPN on: it can't be turned off, and nothing gets out except through the tunnel (local network included)" }
+        if model.isOn && model.isConnected { return "Lock the VPN on: it can't be turned off, and nothing gets out except through the tunnel (local network included). Also turns off Wi-Fi and Location Services" }
         return "Connect the VPN first, then you can lock it on"
     }
 }
@@ -231,7 +235,9 @@ struct WiFiLoginHint: View {
         // Ticks because "connecting for a while" passes without a status change.
         if model.helper == .ok, model.isOn, !model.isConnected, let s = model.status {
             TimelineView(.periodic(from: .now, by: 2)) { ctx in
-                if s.phase == .error || s.wifiLogin || (!s.loggedInToWiFi && ctx.date.timeIntervalSince(s.phaseSince) > 8) { row }
+                // The lock keeps Wi-Fi off, but a hotel's cable can have a login page too.
+                if s.phase == .error || s.wifiLogin || (!s.loggedInToWiFi && ctx.date.timeIntervalSince(s.phaseSince) > 8),
+                   s.place == nil || Links.wiredInterface() != nil { row }
             }
         }
     }

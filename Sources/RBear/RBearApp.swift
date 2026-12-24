@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     print("routers", r.wifi.nearby.count, "current", r.wifi.current != nil, "saved", r.savedNetworks.count,
                           "router MAC", r.routerMAC != nil, "devices", r.otherDevices.count, "bluetooth", r.bluetooth.count,
                           "apps", r.apps.count, "serial", r.serial != nil, "keyboards", r.keyboards.count,
+                          "raw", r.raw.map { "\($0.title):\($0.output.count)" }, "connections", r.connections.count,
                           "auto time zone", r.timeZoneAuto, "location", r.locationServicesOn, "vpn", r.vpnVisible)
                 }
                 print("seconds", Int(Date().timeIntervalSince(started)))

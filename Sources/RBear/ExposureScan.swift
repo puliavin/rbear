@@ -49,6 +49,7 @@ final class ExposureStore: ObservableObject {
         // The slow part keeps its previous values until it is read again.
         if let old = report {
             r.wifi = old.wifi; r.bluetooth = old.bluetooth; r.savedNetworks = old.savedNetworks
+            r.connections = old.connections; r.raw = old.raw
             r.neighbours = old.neighbours; r.date = old.date; r.complete = old.complete
         }
         report = r
@@ -57,40 +58,92 @@ final class ExposureStore: ObservableObject {
         async let air = Proc.run(profiler, ["SPAirPortDataType", "-json"], timeout: 30)
         async let blue = Proc.run(profiler, ["SPBluetoothDataType", "-json"], timeout: 30)
         async let arp = Proc.run("/usr/sbin/arp", ["-an"], timeout: 10)
+        async let services = Proc.run("/usr/sbin/networksetup", ["-listallnetworkservices"], timeout: 10)
         // A command that failed or timed out says nothing: keep what was known.
-        let (airOut, blueOut, arpOut) = await (air, blue, arp)
+        let (airOut, blueOut, arpOut, servicesOut) = await (air, blue, arp, services)
+        if servicesOut.ok { r.connections = ExposureParse.connections(servicesOut.stdout) }
+        func answer(_ p: Proc.Result, _ text: String? = nil) -> String {
+            guard p.ok else { return "The command failed. The tab shows the last known data." }
+            let t = (text ?? p.stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? "(empty answer)" : t
+        }
+        r.raw = [
+            .init(title: "Country file", origin: RB.countryFile,
+                  output: FileManager.default.isReadableFile(atPath: RB.countryFile) ? r.system.text(Fmt.dateTime) : "(no file)"),
+            .init(title: "Wi-Fi", origin: "system_profiler SPAirPortDataType -json",
+                  output: answer(airOut, ExposureParse.readableAirPort(Data(airOut.stdout.utf8)))),
+        ]
         if airOut.ok { r.wifi = ExposureParse.airPort(Data(airOut.stdout.utf8)) }
         if blueOut.ok { r.bluetooth = ExposureParse.bluetooth(Data(blueOut.stdout.utf8)) }
         if arpOut.ok { r.neighbours = ExposureParse.arp(arpOut.stdout) }
         if let i = r.wifi.interface {
             let saved = await Proc.run("/usr/sbin/networksetup", ["-listpreferredwirelessnetworks", i], timeout: 10)
             if saved.ok { r.savedNetworks = ExposureParse.savedNetworks(saved.stdout) }
+            r.raw.append(.init(title: "Saved Wi-Fi networks", origin: "networksetup -listpreferredwirelessnetworks \(i)", output: answer(saved)))
         }
+        r.raw += [
+            .init(title: "Network connections", origin: "networksetup -listallnetworkservices", output: answer(servicesOut)),
+            .init(title: "Local network", origin: "arp -an", output: answer(arpOut)),
+            .init(title: "Time zone", origin: "/etc/localtime",
+                  output: (try? FileManager.default.destinationOfSymbolicLink(atPath: "/etc/localtime")) ?? r.timeZone),
+            .init(title: "Bluetooth", origin: "system_profiler SPBluetoothDataType -json", output: answer(blueOut)),
+        ]
         if airOut.ok { r.date = Date() }
         r.complete = true
         report = r
         scannedKey = key
     }
 
+    // MARK: Cleaning
+
+    /// Waits for a running scan, which may have read the old data, then reads again.
+    private func rescan(_ model: AppModel) async {
+        while scanning { try? await Task.sleep(nanoseconds: 100_000_000) }
+        await scan(model)
+    }
+
+    /// Removes networks from the saved list. Returns the ones that are still there.
+    func forget(_ names: Set<String>, _ model: AppModel) async throws -> [String] {
+        guard let i = report?.wifi.interface, !names.isEmpty else { return [] }
+        let commands = names.sorted().map {
+            "/usr/sbin/networksetup -removepreferredwirelessnetwork \(Helper.shellQuote(i)) \(Helper.shellQuote($0))"
+        }
+        // One refusal must not hide the others: the list read afterwards shows what is left.
+        try await Helper.runAsAdmin(commands.joined(separator: "; ") + "; true")
+        await rescan(model)
+        return (report?.savedNetworks ?? []).filter(names.contains)
+    }
+
+    /// Deletes the country file. Returns the country macOS has already written again, if any.
+    func clearCountryFile(_ model: AppModel) async throws -> String? {
+        try await Helper.runAsAdmin("/bin/rm -f \(Helper.shellQuote(RB.countryFile)) && { /usr/bin/killall countryd >/dev/null 2>&1 || true; }")
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await rescan(model)
+        let s = report?.system
+        return (s?.combined ?? s?.wifi)?.country
+    }
+
 #if DEBUG
     func debugInject(_ r: ExposureReport?) { report = r }
 #endif
 
-    private static func key(_ m: AppModel) -> String { "\(m.isConnected) \(m.status?.publicIP ?? "")" }
+    /// Changes when a new scan may give another answer.
+    static func key(_ m: AppModel) -> String {
+        let p = m.status?.place
+        return "\(m.isConnected) \(m.status?.publicIP ?? "") \(p?.wifiOff ?? false) \(p?.fileClean ?? false) \(p?.timeZone ?? "") \(p?.locationOff ?? false) \(m.status?.placeRestoring ?? false)"
+    }
 
     // MARK: Sources
 
-    nonisolated static let countryFile = "/private/var/db/com.apple.countryd/countryCodeCache.plist"
-
     private nonisolated static func quick() -> ExposureReport {
         var r = ExposureReport()
-        if let d = FileManager.default.contents(atPath: countryFile) {
+        if let d = FileManager.default.contents(atPath: RB.countryFile) {
             r.system = ExposureParse.countryCache(d) ?? .init()
         }
         NSTimeZone.resetSystemTimeZone()
         r.timeZone = TimeZone.current.identifier
-        if let tab = try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8) {
-            let links = (try? String(contentsOfFile: "/usr/share/zoneinfo/tzdata.zi", encoding: .utf8)) ?? ""
+        if let tab = try? String(contentsOfFile: RB.zoneTabFile, encoding: .utf8) {
+            let links = (try? String(contentsOfFile: RB.zoneLinksFile, encoding: .utf8)) ?? ""
             r.timeZoneCountry = ExposureParse.country(ofTimeZone: r.timeZone, zoneTab: tab, links: links)
         }
         let auto = NSDictionary(contentsOfFile: "/Library/Preferences/com.apple.timezone.auto.plist")

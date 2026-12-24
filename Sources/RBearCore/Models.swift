@@ -202,6 +202,13 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
     public var pfEnabled = false
     public var dnsServices: [DNSServiceInfo] = []
 
+    /// What the lock did so that apps see the server's country (nil: not locked).
+    public var place: PlaceStatus?
+    /// Unlocked, and the user's settings are being put back right now.
+    public var placeRestoring = false
+    /// Settings that didn't come back after unlocking, in words.
+    public var placeNotRestored: String?
+
     public var publicIP: String?
     public var tunnelLatencyMs: Int?    // HTTPS request through the tunnel
     public var serverPingMs: Double?    // ICMP to the server, outside the tunnel
@@ -227,7 +234,7 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
         case version, desiredOn, locked, wifiLogin, loggedInToWiFi, phase, message, phaseSince, connectedSince, settings, setupDone, setUpServerIDs,
              activeServerID, killSwitch, pfEnabled, dnsServices, publicIP, tunnelLatencyMs, serverPingMs, proxies,
              callsVia, openConnections, uploadBytesPerSec, downloadBytesPerSec, sessionUpload, sessionDownload,
-             speedTestRunning, lastSpeedTest, leakCheckRunning, lastLeakCheck
+             speedTestRunning, lastSpeedTest, leakCheckRunning, lastLeakCheck, place, placeRestoring, placeNotRestored
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -263,7 +270,25 @@ public struct DaemonStatus: Codable, Sendable, Equatable {
         lastSpeedTest = o(.lastSpeedTest)
         leakCheckRunning = v(.leakCheckRunning, false)
         lastLeakCheck = o(.lastLeakCheck)
+        place = o(.place)
+        placeRestoring = v(.placeRestoring, false)
+        placeNotRestored = o(.placeNotRestored)
     }
+}
+
+/// Whether what apps can read about the place agrees with the server's country.
+public struct PlaceStatus: Codable, Sendable, Hashable {
+    public var working = true          // not checked completely yet
+    public var country: String?        // of the VPN's IP address
+    public var wifiOff = false
+    public var locationOff = false
+    public var autoZoneOff = false
+    public var timeZone = ""
+    public var timeZoneFits = false
+    public var fileClean = false       // macOS has no other country saved
+    public var problem: String?
+    public init() {}
+    public var allGood: Bool { !working && problem == nil && wifiOff && locationOff && autoZoneOff && timeZoneFits && fileClean }
 }
 
 /// One history point (every 10 s while the daemon runs).

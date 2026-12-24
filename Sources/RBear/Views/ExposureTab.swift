@@ -27,7 +27,7 @@ extension ExposureReport.Source {
         switch self {
         case .location: return "macOS worked out your position and saved the country."
         case .cell: return "The mobile network says which country it belongs to."
-        case .wifi: return "Many routers broadcast their country code. Your Mac hears them, and a VPN doesn't change that."
+        case .wifi: return "Many routers broadcast their country code. Your Mac hears them, and a VPN doesn't change that. macOS gives apps one country for all routers, not one for each."
         case .system: return "macOS combined its own data: answers from Apple devices nearby, or the IP address you had earlier."
         case .timeZone: return "Taken from the clock settings of your Mac."
         case .ip: return "This is what a VPN changes. Without a VPN it shows your real country."
@@ -42,12 +42,20 @@ struct ExposureTab: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var store = ExposureStore.shared
     @Environment(\.uiVisible) private var visible
+    @State private var selected: Set<String> = []
+    @State private var opened: Set<String> = ["Country file"]
+    @State private var confirmForget = false
+    @State private var cleaning = false
+    @State private var forgetNote: String?
+    @State private var countryNote: String?
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 if let r = store.report {
+                    lockCard
                     verdictCard(r)
+                    rawCard(r)
                     tipsCard(r)
                     routersCard(r)
                     localNetworkCard(r)
@@ -64,12 +72,58 @@ struct ExposureTab: View {
             }
             .padding(20)
         }
-        .task(id: "\(visible) \(model.isConnected) \(model.status?.publicIP ?? "")") {
+        .task(id: "\(visible) \(ExposureStore.key(model))") {
             if visible { await store.scanIfNeeded(model) }
         }
     }
 
     private func name(_ c: String) -> String { ExposureReport.countryName(c) }
+
+    // MARK: Lock
+
+    /// What the lock takes care of, and whether macOS went along.
+    @ViewBuilder private var lockCard: some View {
+        if model.isLocked, let p = model.status?.place {
+            let ip = p.country.map(name) ?? "your server"
+            Card("The lock hides your place", symbol: "lock.fill", tint: p.allGood ? BP.forest : BP.honey) {
+                Text(p.problem ?? (p.allGood ? "Everything the lock looks after matches \(ip)."
+                                   : p.working ? "Checking the country of your server…"
+                                   : "Something doesn't match \(ip) yet. rbear tries again every minute."))
+                    .font(.r(13)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 8) {
+                    check("Wi-Fi is off", p.wifiOff)
+                    check("Location Services are off", p.locationOff)
+                    check("Time zone: \(p.timeZone)", p.timeZoneFits)
+                    check("Automatic time zone is off", p.autoZoneOff)
+                    check("No other country saved by macOS", p.fileClean)
+                }
+                if !p.locationOff, !p.working {
+                    Button("Open Location Services settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")!)
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: BP.ink))
+                }
+                Text("Your own settings are saved. They come back when you open the lock.").font(.r(12)).foregroundStyle(BP.ink2)
+            }
+        } else {
+            Card("Hide your place with the lock", symbol: "lock.open.fill", tint: BP.bark) {
+                Text((model.isLocked ? "This lock was closed by an older version of rbear. Open it and close it again. " : "")
+                     + "Connect the VPN and close the lock. rbear then turns off Wi-Fi and Location Services, sets the time zone of your server and deletes the country saved by macOS. You need a cable for the internet.")
+                    .font(.r(13)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
+                if let left = model.status?.placeNotRestored {
+                    Text(AppModel.notRestored(left)).font(.r(13, .medium)).foregroundStyle(BP.honeyInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func check(_ title: String, _ ok: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(ok ? BP.forest : BP.honey)
+            Text(title).font(.r(13))
+        }
+    }
 
     // MARK: Verdict
 
@@ -140,8 +194,8 @@ struct ExposureTab: View {
     private func origin(_ v: ExposureReport.Vote, _ r: ExposureReport) -> String {
         let when = v.date.map { " · \(Fmt.dateTime($0))" } ?? ""
         switch v.source {
-        case .wifi where r.wifi.country != nil: return "system_profiler SPAirPortDataType" + when
-        case .location, .cell, .wifi, .system: return ExposureStore.countryFile + when
+        case .wifi where r.wifi.country != nil: return "command: system_profiler SPAirPortDataType" + when
+        case .location, .cell, .wifi, .system: return "file: " + RB.countryFile + when
         case .timeZone: return r.timeZone
         case .ip: return r.ip ?? ""
         }
@@ -198,7 +252,7 @@ struct ExposureTab: View {
             t.append("Turn off Location Services, or check which apps may use them: System Settings → Privacy & Security.")
         }
         if !r.savedNetworks.isEmpty {
-            t.append("Delete old Wi-Fi networks you don't need: System Settings → Wi-Fi → Advanced. Names of hotels and cafés show where you have been.")
+            t.append("Delete old Wi-Fi networks you don't need: tick them in the list below. Names of hotels and cafés show where you have been.")
         }
         t.append("Use apps you don't trust in the browser, or in a virtual machine. A website can't read routers, files or serial numbers.")
         return t
@@ -213,7 +267,7 @@ struct ExposureTab: View {
                     trailing: AnyView(Text(r.complete ? "found: \(list.count)" : "").font(.r(13)).foregroundStyle(BP.ink2))) {
             Text(r.locationServicesOn
                  ? "Location Services are on. An app you allow to use them also gets router names and addresses, and can find you to within tens of metres."
-                 : "Location Services are off, so macOS hides router addresses from apps. Without them an app can't look up your exact place, but it still gets the country code and this list:")
+                 : "macOS hides router names and addresses from every app without Location Services, and that includes rbear. This is good: without them an app can't look up your exact place. It still gets the country code and this list:")
                 .font(.r(13)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
             if list.isEmpty {
                 Text(r.complete ? "No routers found, or Wi-Fi is off." : "Looking for routers…").font(.r(13)).foregroundStyle(BP.ink2)
@@ -224,7 +278,7 @@ struct ExposureTab: View {
                         SoftRow(index: i) {
                             Image(systemName: n.name == nil ? "eye.slash" : "eye.fill").font(.system(size: 12))
                                 .foregroundStyle(n.name == nil ? BP.forest : BP.berry).frame(width: 20)
-                            Text(n.name ?? "name hidden").font(.r(13)).foregroundStyle(n.name == nil ? BP.ink2 : BP.ink)
+                            Text(n.name ?? "hidden by macOS").font(.r(13)).foregroundStyle(n.name == nil ? BP.ink2 : BP.ink)
                             if mine { tag("yours", BP.forest, BP.forestInk) }
                             Spacer(minLength: 8)
                             Text(n.security).font(.r(12)).foregroundStyle(BP.ink2).lineLimit(1)
@@ -237,7 +291,7 @@ struct ExposureTab: View {
                     }
                 }
             }
-            sourceText("system_profiler SPAirPortDataType" + (hidden ? "" : " · names are visible"))
+            sourceText("command: system_profiler SPAirPortDataType" + (hidden ? "" : " · names are visible"))
         }
     }
 
@@ -259,18 +313,122 @@ struct ExposureTab: View {
     }
 
     private func savedCard(_ r: ExposureReport) -> some View {
-        Card("Wi-Fi networks you used before", symbol: "clock.arrow.circlepath", tint: BP.lavender,
-             trailing: AnyView(Text(r.complete ? "saved: \(r.savedNetworks.count)" : "").font(.r(13)).foregroundStyle(BP.ink2))) {
-            Text("Any app can read these names. They can show where you live, work and travel.")
-                .font(.r(13)).foregroundStyle(BP.ink2)
-            if !r.savedNetworks.isEmpty {
-                Text(r.savedNetworks.joined(separator: "  ·  "))
-                    .font(.r(13)).lineSpacing(4).textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
+        let names = r.savedNetworks
+        return Card("Wi-Fi networks you used before", symbol: "clock.arrow.circlepath", tint: BP.lavender,
+             trailing: AnyView(Text(r.complete ? "saved: \(names.count)" : "").font(.r(13)).foregroundStyle(BP.ink2))) {
+            Text("Any app can read these names. They can show where you live, work and travel. Tick the ones you don't need and delete them here.")
+                .font(.r(13)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
+            if names.isEmpty {
                 Text(r.complete ? "No saved networks." : "Reading…").font(.r(13)).foregroundStyle(BP.ink2)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 6) {
+                    ForEach(Array(names.enumerated()), id: \.offset) { _, n in
+                        Toggle(isOn: Binding(get: { selected.contains(n) },
+                                             set: { if $0 { selected.insert(n) } else { selected.remove(n) } })) {
+                            Text(n).font(.r(13)).lineLimit(1)
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button(cleaning ? "Working…" : "Delete selected (\(picked(r).count))") { confirmForget = true }
+                        .buttonStyle(PillButtonStyle(kind: .berry, height: 34))
+                        .disabled(picked(r).isEmpty || cleaning)
+                    Button(picked(r).count == Set(names).count ? "Select none" : "Select all") {
+                        selected = picked(r).count == Set(names).count ? [] : Set(names)
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: BP.ink)).disabled(cleaning)
+                }
+                Text("Keep the network you use now: macOS hides its name from apps, so rbear can't mark it for you.")
+                    .font(.r(12)).foregroundStyle(BP.ink2)
             }
-            sourceText("networksetup -listpreferredwirelessnetworks \(r.wifi.interface ?? "en0")")
+            if let n = forgetNote { Text(n).font(.r(13, .medium)).foregroundStyle(BP.honeyInk) }
+            sourceText("command: networksetup -listpreferredwirelessnetworks \(r.wifi.interface ?? "en0")")
+        }
+        .confirmationDialog("Delete \(picked(r).count) saved Wi-Fi networks?", isPresented: $confirmForget) {
+            Button("Delete", role: .destructive) { forget(picked(r)) }
+        } message: {
+            Text("Your Mac won't join them by itself any more, and you will need their passwords to connect again. With iCloud Keychain on, they may disappear from your other devices too.")
+        }
+    }
+
+    /// Ticked networks that are still in the list.
+    private func picked(_ r: ExposureReport) -> Set<String> { selected.intersection(r.savedNetworks) }
+
+    private func forget(_ names: Set<String>) {
+        cleaning = true; forgetNote = nil
+        Task {
+            defer { cleaning = false }
+            do {
+                let left = try await store.forget(names, model)
+                selected = []
+                forgetNote = left.isEmpty ? "Deleted." : "macOS kept: \(left.joined(separator: ", "))"
+            } catch Helper.Failure.cancelled {
+            } catch { forgetNote = "Couldn't delete: \(error.localizedDescription)" }
+        }
+    }
+
+    private func clearCountry() {
+        cleaning = true; countryNote = nil
+        Task {
+            defer { cleaning = false }
+            do {
+                if let c = try await store.clearCountryFile(model) {
+                    let wifi = store.report?.wifi
+                    let hears = wifi?.current != nil || wifi?.nearby.isEmpty == false
+                    countryNote = "Deleted, but macOS wrote \(name(c)) again."
+                        + (hears ? " To stop that, turn Wi-Fi off first." : " Wi-Fi is off, so it comes from another source, such as your IP address.")
+                } else {
+                    countryNote = "Deleted. macOS will write it again when it hears routers with a country code."
+                }
+            } catch Helper.Failure.cancelled {
+            } catch { countryNote = "Couldn't delete: \(error.localizedDescription)" }
+        }
+    }
+
+    // MARK: Sources, word for word
+
+    private func rawCard(_ r: ExposureReport) -> some View {
+        Card("Files and commands", symbol: "doc.text.magnifyingglass", tint: BP.sky) {
+            Text("This is where the data comes from. Click a line to see what it tells any app.")
+                .font(.r(13)).foregroundStyle(BP.ink2)
+            VStack(spacing: 2) {
+                ForEach(Array(r.raw.enumerated()), id: \.element.title) { i, s in rawRow(i, s) }
+            }
+            HStack(spacing: 12) {
+                Button(cleaning ? "Working…" : "Delete the country file") { clearCountry() }
+                    .buttonStyle(PillButtonStyle(kind: .calm, height: 34)).disabled(cleaning)
+                Text("Also removes the country before this one. macOS makes a new file when it hears routers. Asks for your Mac password.")
+                    .font(.r(12)).foregroundStyle(BP.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            if let n = countryNote { Text(n).font(.r(13, .medium)).foregroundStyle(BP.honeyInk) }
+        }
+    }
+
+    private func rawRow(_ i: Int, _ s: ExposureReport.RawSource) -> some View {
+        let open = opened.contains(s.title)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { if open { opened.remove(s.title) } else { opened.insert(s.title) } } label: {
+                SoftRow(index: i) {
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(BP.ink3).frame(width: 14)
+                    Text(s.title).font(.r(13, .medium))
+                    Spacer(minLength: 8)
+                    Text(s.origin).font(.system(size: 11, design: .monospaced)).foregroundStyle(BP.ink2)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open {
+                ScrollView {
+                    Text(s.output).font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }
+                .frame(maxHeight: 260).fixedSize(horizontal: false, vertical: s.output.count < 600)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(BP.well.opacity(0.6)))
+                .padding(.vertical, 4)
+            }
         }
     }
 
@@ -288,6 +446,8 @@ struct ExposureTab: View {
                     "system_profiler SPBluetoothDataType")
                 row(4, "Installed apps", "\(r.apps.count)", r.apps.joined(separator: ", "))
                 row(5, "VPN", r.vpnVisible ? "apps can see it is on" : "off", "Network interface \(RB.tunDevice)")
+                row(6, "Network and VPN names", r.connections.isEmpty ? "—" : r.connections.joined(separator: ", "),
+                    "A name with a country in it is a hint. Rename it in System Settings → Network or in the VPN app")
             }
         }
     }
@@ -317,7 +477,7 @@ struct ExposureTab: View {
     }
 }
 
-/// Popover row: the country this Mac gives away. Opens the Exposure tab.
+/// Popover row: the country of the IP address next to the one apps can work out. Opens the Exposure tab.
 struct ExposureRow: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var store = ExposureStore.shared
@@ -328,18 +488,12 @@ struct ExposureRow: View {
         let r = store.report
         let bad = r?.contradictsIP ?? false
         Button { Dashboard.open(tab: .exposure) } label: {
-            HStack(spacing: 10) {
-                if let v = r?.verdict {
-                    Text(ExposureReport.flag(v.country)).font(.system(size: 28)).frame(width: 34)
-                } else {
-                    Image(systemName: "eye").foregroundStyle(BP.ink3).frame(width: 34)
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title(r)).font(.r(13, .medium)).foregroundStyle(bad ? BP.berryInk : BP.ink)
-                    Text(subtitle(r)).font(.r(12)).foregroundStyle(BP.ink2)
-                }
-                .lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                side(model.isConnected ? "VPN" : "Your IP", r?.ipCountry, loading: r == nil, ink: BP.ink)
+                Image(systemName: bad ? "exclamationmark.triangle.fill" : "equal")
+                    .font(.system(size: 12, weight: .bold)).foregroundStyle(bad ? BP.berry : BP.forest)
+                    .opacity(r?.ipCountry == nil ? 0 : 1)
+                side("Apps see", r?.verdict?.country, loading: r == nil, ink: bad ? BP.berryInk : BP.ink)
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(BP.ink3)
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -350,23 +504,30 @@ struct ExposureRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help("See what other apps can learn about you, and why")
-        .task(id: "\(visible) \(model.isConnected) \(model.status?.publicIP ?? "")") {
+        .help(hint(r))
+        .task(id: "\(visible) \(ExposureStore.key(model))") {
             if visible { await store.scanIfNeeded(model) }
         }
     }
 
-    private func title(_ r: ExposureReport?) -> String {
-        guard let r else { return "Checking what apps can see…" }
-        guard let v = r.verdict else { return "Apps can't tell your country" }
-        return "Apps see: \(ExposureReport.countryName(v.country))"
+    private func side(_ label: String, _ country: String?, loading: Bool, ink: Color) -> some View {
+        HStack(spacing: 8) {
+            Text(country.map(ExposureReport.flag) ?? "🏳️").font(.system(size: 28)).opacity(country == nil ? 0.4 : 1)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label).font(.r(11)).foregroundStyle(BP.ink2)
+                Text(country.map(ExposureReport.countryName) ?? (loading ? "Checking…" : "Unknown"))
+                    .font(.r(13, .medium)).foregroundStyle(ink)
+                    .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func subtitle(_ r: ExposureReport?) -> String {
-        guard let r, let v = r.verdict else { return "Click for details" }
-        guard let ip = r.ipCountry else { return "from: \(v.source.title)" }
-        if v.country != ip { return "but your IP says \(ExposureReport.flag(ip)) \(ExposureReport.countryName(ip))" }
-        return r.contradictsIP ? "but the sources don't agree" : "matches your IP address"
+    private func hint(_ r: ExposureReport?) -> String {
+        guard let r, let v = r.verdict else { return "See what other apps can learn about you" }
+        let from = "Apps can see \(ExposureReport.countryName(v.country)) (from: \(v.source.title))."
+        return from + (r.contradictsIP ? " The sources don't agree. Click to see why." : " Click for details.")
     }
 }
 

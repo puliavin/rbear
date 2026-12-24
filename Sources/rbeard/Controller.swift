@@ -88,6 +88,15 @@ final class Controller {
     private var generation = 0            // bumps whenever results of older probes must be dropped
     private var settingUp = Set<String>() // server ids in completeSetup right now (never pruned)
 
+    /// Makes the place apps see fit the server while locked. Used only on `placeQ`.
+    private let place = PlaceGuard()
+    private let placeQ = DispatchQueue(label: "rbear.place")
+    private var placeOn = false           // this lock also looks after the place
+    private var placing = false           // a round is running
+    private var locking = false           // the user's settings are being saved for a new lock
+    private var placeCountry: (server: String?, country: String?) = (nil, nil)
+    private var nextCountryCheck = 0.0    // Clock.awake()
+
     // MARK: lifecycle
 
     /// Loads state and — if the VPN should be on — puts the kill switch up
@@ -99,6 +108,10 @@ final class Controller {
             activeID = Store.activeServerID
             st.desiredOn = Store.desiredOn
             st.locked = st.desiredOn && Store.locked
+            // A lock closed by an older version has no backup: it goes on without this part.
+            placeOn = st.locked && place.hasBackup
+            if placeOn { st.place = PlaceStatus() }
+            if !st.locked { restorePlace() }                       // left over from a crash
             if !st.desiredOn { _ = Store.setLocked(false) }        // stale: never lock a later session by itself
             if st.desiredOn {
                 enforce(force: true)
@@ -274,6 +287,67 @@ final class Controller {
         desiredOn && (phase == .connected || phase == .degraded) ? nil : "Connect the VPN first, then lock it"
     }
 
+    // MARK: place (Wi-Fi, time zone, Location Services, saved country)
+
+    private func startPlace() {
+        placeOn = true
+        nextCountryCheck = 0
+        st.place = PlaceStatus()
+        st.placeRestoring = false
+        st.placeNotRestored = nil
+        runPlace()
+    }
+
+    private func stopPlace() {
+        placeOn = false
+        st.place = nil
+        st.placeRestoring = true
+        restorePlace()
+    }
+
+    /// Up to 4 tries, 10 s apart, unless the lock is closed again meanwhile.
+    /// The user hears about it only after the last one: Wi-Fi needs a moment to start.
+    private func restorePlace(attempt: Int = 1) {
+        placeQ.async { [weak self, place] in            // after a round that is still running
+            let left = place.restore()                  // nothing to do without a backup
+            if !left.isEmpty, attempt >= 4 { place.forget() }
+            self?.q.async {
+                guard let self, !self.st.locked else { return }
+                self.st.placeNotRestored = left.isEmpty || attempt < 4 ? nil : left.joined(separator: ", ")
+                self.st.placeRestoring = !left.isEmpty && attempt < 4
+                self.publish()
+                if self.st.placeRestoring {
+                    self.q.asyncAfter(deadline: .now() + 10) {
+                        // Not while a new lock saves its backup: this would use it up.
+                        if !self.st.locked, !self.locking { self.restorePlace(attempt: attempt + 1) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func runPlace() {
+        guard st.locked, placeOn, !placing else { return }
+        placing = true
+        let server = activeID, now = Clock.awake()
+        let known = placeCountry.server == server ? placeCountry.country : nil
+        // Asked before Wi-Fi goes off, while the tunnel still works.
+        let ask = (st.phase == .connected || st.phase == .degraded) && (known == nil || now >= nextCountryCheck)
+        placeQ.async { [weak self, place] in
+            let asked = ask ? Probes.ipCountry() : nil
+            let country = asked ?? known
+            let result = place.apply(country: country)
+            self?.q.async {
+                guard let self else { return }
+                self.placing = false
+                guard self.st.locked, self.placeOn, self.activeID == server else { return }
+                self.placeCountry = (server, country)
+                if asked != nil { self.nextCountryCheck = Clock.awake() + 600 }
+                if self.st.place != result { self.st.place = result; self.publish() }
+            }
+        }
+    }
+
     /// VPN wanted off but something of ours is still applied (crash mid-way, old version).
     private func cleanupIfLeftOn() {
         guard KillSwitch.anchorLoaded() || DNS.anyRedirected() else { return }
@@ -351,6 +425,7 @@ final class Controller {
             st.pfEnabled = st.killSwitch || KillSwitch.pfEnabled()
             if let e = killSwitchError { Log.info("ERROR kill switch: \(e)") }
         }
+        runPlace()                                                // someone may turn Wi-Fi back on
         if tickCount % 3 == 0 { DNS.redirect() }                  // reads are cheap; writes only on change
         if tickCount % 6 == 0 { st.dnsServices = DNS.snapshot() }
         if tickCount % 2 == 0 { recordSample() }
@@ -456,6 +531,7 @@ final class Controller {
 
     private func tickWiFiLogin(_ login: WiFiLogin, _ awake: Double) {
         enforce()
+        runPlace()
         if tickCount % 3 == 0 { DNS.redirect() }
         if tickCount % 2 == 0 { recordSample() }
         publish()
@@ -547,7 +623,8 @@ final class Controller {
                 st.connectedSince = nil
                 let offline = Probes.networkAddress() == nil
                 let reason: String
-                if offline { reason = "No network (Wi-Fi or cable is off)" }
+                if offline, st.locked, placeOn { reason = "No network. The lock keeps Wi-Fi off, so plug in a cable" }
+                else if offline { reason = "No network (Wi-Fi or cable is off)" }
                 else if !pool.apiReachable { reason = "mihomo is not responding" }
                 else { reason = healthy == 0 ? "No connection to the server" : "The tunnel does not pass traffic" }
                 setPhase(.error, "\(reason) (\(serverLabel)). \(blockedHint)")
@@ -618,7 +695,23 @@ final class Controller {
 
         case .setLock:
             guard let on = req.locked else { return .fail("The lock state is missing") }
+            // The user's settings are saved before anything changes; without that there is no lock.
+            // Not on `q`: an earlier restore may still be running.
+            var saved = false
+            if on {
+                let answer: Reply? = q.sync {
+                    if st.locked { return statusReply() }
+                    if locking { return .fail("The lock is already closing") }
+                    if let e = Controller.lockProblem(desiredOn: st.desiredOn, phase: st.phase) { return .fail(e) }
+                    locking = true
+                    return nil
+                }
+                if let answer { return answer }
+                saved = placeQ.sync { place.capture() }
+            }
             return q.sync {
+                defer { if on { locking = false; if !st.locked { restorePlace() } } }    // refused after all
+                if on, !saved { return .fail("Could not save your current settings (is the disk full?), so the lock stays open") }
                 guard on != st.locked else { return statusReply() }
                 if on, let e = Controller.lockProblem(desiredOn: st.desiredOn, phase: st.phase) { return .fail(e) }
                 guard Store.setLocked(on) else { return .fail("Could not save the lock (is the disk full?)") }
@@ -630,7 +723,7 @@ final class Controller {
                     publish()
                     return .fail("Could not lock: \(e)")
                 }
-                if on { KillSwitch.dropLANStates() }
+                if on { KillSwitch.dropLANStates(); startPlace() } else { stopPlace() }
                 Log.info(on ? "VPN locked on" : "VPN unlocked")
                 publish()
                 return statusReply()

@@ -2,7 +2,7 @@ import Foundation
 
 /// Every filesystem location and constant shared by the app and the daemon.
 public enum RB {
-    public static let version = "2.2.2"
+    public static let version = "2.3.0"
 
     /// Compares dotted versions ("2.0.10" > "2.0.9"); unknown parts count as 0.
     public static func compareVersions(_ a: String, _ b: String) -> ComparisonResult {
@@ -35,6 +35,7 @@ public enum RB {
     public static let legacyKnownHostsFile = "\(stateDir)/known_hosts"
     public static let mihomoConf = "\(stateDir)/config.yaml"
     public static let dnsBackupFile = "\(stateDir)/dns-backup"
+    public static let placeBackupFile = "\(stateDir)/place-backup"   // the user's settings, changed while locked
     public static let historyDir = "\(stateDir)/history"
     public static let legacyConf = "\(stateDir)/rbear.conf"
     public static let pfTokenFile = "/var/run/rbear-pf-token"   // wiped at boot, like pf tokens
@@ -44,6 +45,13 @@ public enum RB {
     public static let pidFile = "/var/run/rbeard.pid"
     public static let logFile = "/var/log/rbear.log"
     public static let logMaxBytes = 2 * 1024 * 1024
+
+    /// Where macOS keeps the country it worked out; readable by every app.
+    public static let countryFile = "/private/var/db/com.apple.countryd/countryCodeCache.plist"
+
+    // Time zones and their countries; old zone names
+    public static let zoneTabFile = "/usr/share/zoneinfo/zone.tab"
+    public static let zoneLinksFile = "/usr/share/zoneinfo/tzdata.zi"
 
     // Network constants (must stay consistent with each other)
     public static let anchor = "com.apple/rbear"
