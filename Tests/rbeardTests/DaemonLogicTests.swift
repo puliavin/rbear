@@ -177,6 +177,9 @@ final class PlaceGuardTests: XCTestCase {
         XCTAssertTrue(g.capture())
         let s = g.apply(country: "GB")
         XCTAssertTrue(s.allGood, "\(s)")
+        XCTAssertTrue(g.cutWiFi)
+        _ = g.apply(country: "GB")
+        XCTAssertFalse(g.cutWiFi, "reconnect only once")
         XCTAssertEqual(m.wifi, ["en0": false]); XCTAssertFalse(m.location); XCTAssertFalse(m.auto)
         XCTAssertEqual(m.zone, "Europe/London"); XCTAssertEqual(m.saved, [])
         // Restarted while locked: the first backup still counts.

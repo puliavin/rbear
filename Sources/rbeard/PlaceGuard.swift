@@ -28,6 +28,8 @@ final class PlaceGuard {
     private let backup: String
     private let clock: () -> Double
     private var triedAt: [String: Double] = [:]
+    /// The last `apply` cut Wi-Fi: connections that ran over it are dead.
+    private(set) var cutWiFi = false
 
     init(system: PlaceSystem = .live, backup: String = RB.placeBackupFile, clock: @escaping () -> Double = Clock.awake) {
         sys = system; self.backup = backup; self.clock = clock
@@ -66,13 +68,14 @@ final class PlaceGuard {
     /// Fixes whatever doesn't fit and reports the result. `country`: of the VPN's IP address, if known.
     func apply(country: String?) -> PlaceStatus {
         var s = PlaceStatus()
+        cutWiFi = false
         guard hasBackup else {
             s.working = false
             s.problem = "Your settings from before the lock are not saved, so rbear changes nothing"
             return s
         }
         s.country = country
-        s.wifiOff = fix("Wi-Fi off", { sys.wifiOn().isEmpty }) { for i in sys.wifiOn() { sys.setWiFi(i, false) } }
+        s.wifiOff = fix("Wi-Fi off", { sys.wifiOn().isEmpty }) { for i in sys.wifiOn() { sys.setWiFi(i, false) }; cutWiFi = true }
         s.locationOff = fix("Location Services off", { !sys.locationOn() }) { sys.setLocation(false) }
         s.autoZoneOff = fix("automatic time zone off", { !sys.autoZoneOn() }) { sys.setAutoZone(false) }
         if let c = country {
@@ -131,6 +134,8 @@ final class PlaceGuard {
 }
 
 extension PlaceSystem {
+    /// Read once: they change only with a macOS update.
+    private static let zoneFiles = (tab: readFile(RB.zoneTabFile) ?? "", links: readFile(RB.zoneLinksFile) ?? "")
     private static let zones = "/var/db/timezone/zoneinfo/"
     private static let autoZone = "/Library/Preferences/com.apple.timezone.auto"
     private static let locationd = "/var/db/locationd/Library/Preferences/ByHost/com.apple.locationd"
@@ -175,7 +180,7 @@ extension PlaceSystem {
                 sh("/usr/bin/notifyutil", ["-p", "com.apple.system.timezone"])
             }
         },
-        zoneTab: { (readFile(RB.zoneTabFile) ?? "", readFile(RB.zoneLinksFile) ?? "") },
+        zoneTab: { zoneFiles },
         savedCountries: {
             guard fileExists(RB.countryFile) else { return [] }
             // A file that can't be read isn't a clean one.

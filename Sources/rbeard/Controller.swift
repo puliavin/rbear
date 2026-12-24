@@ -337,6 +337,7 @@ final class Controller {
             let asked = ask ? Probes.ipCountry() : nil
             let country = asked ?? known
             let result = place.apply(country: country)
+            let cutWiFi = place.cutWiFi
             self?.q.async {
                 guard let self else { return }
                 self.placing = false
@@ -344,8 +345,20 @@ final class Controller {
                 self.placeCountry = (server, country)
                 if asked != nil { self.nextCountryCheck = Clock.awake() + 600 }
                 if self.st.place != result { self.st.place = result; self.publish() }
+                if cutWiFi { self.leaveWiFi() }
             }
         }
+    }
+
+    /// The lock cut Wi-Fi. With a cable as the main network our address hasn't changed, so
+    /// tick() sees nothing, but the SSH connections may still have used Wi-Fi: reconnect now.
+    private func leaveWiFi() {
+        guard wifiLogin == nil, waitNetUntil == nil, mihomo.running, configError == nil, Links.wiredInterface() != nil else { return }
+        if wasConnected, disruption == nil { disruption = (Date(), "The lock turned Wi-Fi off") }
+        noteNetwork()
+        freshStart()
+        _ = restartWithBackoff("The lock turned Wi-Fi off")
+        publish()
     }
 
     /// VPN wanted off but something of ours is still applied (crash mid-way, old version).

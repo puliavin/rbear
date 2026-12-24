@@ -245,11 +245,11 @@ public enum ExposureParse {
         let all = cards.flatMap { $0["spairport_airport_interfaces"] as? [[String: Any]] ?? [] }
         guard let i = all.first(where: { ($0["_name"] as? String)?.hasPrefix("en") == true }) else { return w }
         w.interface = i["_name"] as? String
-        if let c = i["spairport_current_network_information"] as? [String: Any], !c.isEmpty { w.current = network(c) }
+        let current = i["spairport_current_network_information"] as? [String: Any] ?? [:]
+        if !current.isEmpty { w.current = network(current) }
         let others = i["spairport_airport_other_local_wireless_networks"] as? [[String: Any]] ?? []
         w.nearby = others.map(network).sorted { ($0.signal ?? -999) > ($1.signal ?? -999) }
-        let current = i["spairport_current_network_information"] as? [String: Any]
-        w.country = ExposureReport.countryCode(current?["spairport_network_country_code"] as? String)
+        w.country = ExposureReport.countryCode(current["spairport_network_country_code"] as? String)
             ?? ExposureReport.countryCode(i["spairport_wireless_country_code"] as? String)
         return w
     }
